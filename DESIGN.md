@@ -13,7 +13,7 @@ Reading this as: single-page academic score calculator web app for Indonesian te
 
 ## Three Dials (Explicit Declaration)
 
-- **ENERGY: 2 (Balanced):** Editorial warmth in headings, live calculator display, and decisive Tuntas/Remedial badges; calm on dense input rows.
+- **ENERGY: 2 (Balanced):** Editorial warmth in headings, live calculator display, and clear numeric hierarchy; calm on dense input rows.
 - **RHYTHM: 2 (Balanced):** Asymmetric 12-column calculator + Excel workbench followed by a structured summary strip and full-width recapped Excel preview table.
 - **MOTION: 1 (Calm):** Instantaneous response on keyboard entry, subtle hover/focus transitions (`150ms`), zero decorative loops or bounce animations, strictly honoring `prefers-reduced-motion: reduce`.
 
@@ -98,9 +98,9 @@ Active palette discipline (R-29): 2 core chromatic roles (`primary` Forest Teal,
 ## Written Justifications (`R-31`)
 
 - **Why this palette:** Warm paper (`#FAF8F4`) reduces glare during grading, while deep forest teal (`#1E5C4E`) and terracotta (`#9A4B1E`) create crisp ink-on-paper contrast verified at WCAG AA across light and dark modes.
-- **Why this layout:** A single landing page keeps the teacher's focus on one continuous workflow: enter PTS/PAS + subject + student correct/wrong counts on top, watch live score conversion + Excel sync status beside it, and inspect or export the full spreadsheet directly below.
+- **Why this layout:** A single landing page keeps the teacher's focus on one continuous workflow: enter PTS/PAS + subject + student score (or sum expression) on top, watch live score conversion + per-subject Excel download controls beside it, and inspect or edit the table below.
 - **Why this typography:** `Newsreader` anchors the academic ledger identity, `Plus Jakarta Sans` keeps controls scannable, and `IBM Plex Mono` (`tabular-nums`) keeps numbers vertically aligned.
 - **Why this spacing:** A `4px` base grid guarantees `>= 44px` minimum touch targets on every button and input while leaving clean breathing room around the calculator readout.
 - **Why use cards selectively:** Only the calculator form, live readout panel, and summary strip use tonal containment (`surfaceContainer*`), while student entries render in a clean flat table on desktop and stacked rows on mobile.
-- **Why these icons:** Clean inline SVGs matched 1:1 to theme toggle, Excel connect/download/load, and Tuntas/Remedial status without decorative emojis or AI icons.
+- **Why these icons:** Clean inline SVGs matched 1:1 to theme toggle and Excel connect/download/load actions without decorative emojis or AI icons.
 - **Why this motion:** Instant calculation (`0ms`) with subtle `150ms` state transitions and full `prefers-reduced-motion` compliance.

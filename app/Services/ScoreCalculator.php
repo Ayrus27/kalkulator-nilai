@@ -23,6 +23,36 @@ class ScoreCalculator
     ];
 
     /**
+     * Safely parse either a single number or an addition expression (e.g. "10+12+10").
+     */
+    public function parseScoreExpression(string $expression): float
+    {
+        $trimmed = trim($expression);
+        if ($trimmed === '') {
+            throw new InvalidArgumentException('Jumlah skor wajib diisi.');
+        }
+
+        $parts = explode('+', $trimmed);
+        $sum = 0.0;
+
+        foreach ($parts as $part) {
+            $token = str_replace(',', '.', trim($part));
+            if ($token === '' || ! is_numeric($token)) {
+                throw new InvalidArgumentException("Format penjumlahan skor tidak valid: {$expression}");
+            }
+
+            $value = (float) $token;
+            if ($value < 0) {
+                throw new InvalidArgumentException('Komponen skor tidak boleh bernilai negatif.');
+            }
+
+            $sum += $value;
+        }
+
+        return round($sum, 4);
+    }
+
+    /**
      * Convert a raw score to a 0-100 final score according to the rounding mode.
      */
     public function convert(float $rawScore, float $maxScore, string $roundingMode = self::MODE_FLOOR): float|int
@@ -46,40 +76,25 @@ class ScoreCalculator
     }
 
     /**
-     * Calculate final score and KKM status from correct and wrong counts.
+     * Calculate final score from a numeric score or addition expression against max score.
      *
-     * @return array{correct: int, wrong: int, total_questions: int, final_score: float|int, status: string}
+     * @return array{raw_score: float, max_score: float, final_score: float|int}
      */
-    public function convertFromCorrectWrong(
-        int $correct,
-        int $wrong,
-        ?int $totalQuestions = null,
+    public function calculateFromScore(
+        float|int|string $rawScoreInput,
+        float $maxScore,
         string $roundingMode = self::MODE_FLOOR,
-        float $kkm = 75,
     ): array {
-        if ($correct < 0 || $wrong < 0) {
-            throw new InvalidArgumentException('Jumlah benar dan jumlah salah tidak boleh negatif.');
-        }
+        $rawScore = is_string($rawScoreInput)
+            ? $this->parseScoreExpression($rawScoreInput)
+            : (float) $rawScoreInput;
 
-        $effectiveTotal = $totalQuestions ?? ($correct + $wrong);
-        if ($effectiveTotal <= 0) {
-            throw new InvalidArgumentException('Total soal harus lebih besar dari 0.');
-        }
-
-        if (($correct + $wrong) > $effectiveTotal) {
-            throw new InvalidArgumentException(
-                "Jumlah benar ({$correct}) + salah ({$wrong}) melebihi total soal ({$effectiveTotal}).",
-            );
-        }
-
-        $finalScore = $this->convert((float) $correct, (float) $effectiveTotal, $roundingMode);
+        $finalScore = $this->convert($rawScore, $maxScore, $roundingMode);
 
         return [
-            'correct' => $correct,
-            'wrong' => $wrong,
-            'total_questions' => $effectiveTotal,
+            'raw_score' => $rawScore,
+            'max_score' => $maxScore,
             'final_score' => $finalScore,
-            'status' => $this->determineStatus((float) $finalScore, $kkm),
         ];
     }
 
@@ -90,20 +105,11 @@ class ScoreCalculator
         }
 
         if ($rawScore < 0) {
-            throw new InvalidArgumentException('Skor mentah tidak boleh bernilai negatif.');
+            throw new InvalidArgumentException('Jumlah skor tidak boleh bernilai negatif.');
         }
 
         if ($rawScore > $maxScore) {
-            throw new InvalidArgumentException("Skor mentah ({$rawScore}) melebihi skor maksimal ({$maxScore}).");
+            throw new InvalidArgumentException("Jumlah skor ({$rawScore}) melebihi skor maksimal ({$maxScore}).");
         }
-    }
-
-    public function determineStatus(?float $finalScore, float $kkm): string
-    {
-        if ($finalScore === null) {
-            return 'Belum Dinilai';
-        }
-
-        return $finalScore >= $kkm ? 'Tuntas' : 'Remedial';
     }
 }

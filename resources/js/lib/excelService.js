@@ -1,5 +1,5 @@
 import ExcelJSBundle from 'exceljs/dist/exceljs.min.js';
-import { calculateFromCorrectWrong, computeStatistics } from './scoreCalculator.js';
+import { calculateFromScore, computeStatistics } from './scoreCalculator.js';
 
 function getExcelJS() {
     if (ExcelJSBundle && ExcelJSBundle.Workbook) {
@@ -47,14 +47,14 @@ function excelScoreFormula(rowNum, mode) {
     const m = String(mode || 'FLOOR').toUpperCase();
     switch (m) {
         case 'ROUND':
-            return `IF(G${rowNum}=0,"",ROUND((E${rowNum}/G${rowNum})*100,0))`;
+            return `IF(F${rowNum}=0,"",ROUND((E${rowNum}/F${rowNum})*100,0))`;
         case 'CEILING':
-            return `IF(G${rowNum}=0,"",ROUNDUP((E${rowNum}/G${rowNum})*100,0))`;
+            return `IF(F${rowNum}=0,"",ROUNDUP((E${rowNum}/F${rowNum})*100,0))`;
         case 'DECIMAL':
-            return `IF(G${rowNum}=0,"",ROUND((E${rowNum}/G${rowNum})*100,2))`;
+            return `IF(F${rowNum}=0,"",ROUND((E${rowNum}/F${rowNum})*100,2))`;
         case 'FLOOR':
         default:
-            return `IF(G${rowNum}=0,"",ROUNDDOWN((E${rowNum}/G${rowNum})*100,0))`;
+            return `IF(F${rowNum}=0,"",ROUNDDOWN((E${rowNum}/F${rowNum})*100,0))`;
     }
 }
 
@@ -89,7 +89,6 @@ export function groupEntriesBySubject(entries, meta = {}) {
 }
 
 function makeUniqueSheetName(examType, subject, usedNames) {
-    // Strip characters forbidden by Excel worksheet names and enforce 31-char limit.
     const cleanSubject = String(subject || 'Umum')
         .replace(/[\\/?*[\]:]/g, ' ')
         .replace(/\s+/g, ' ')
@@ -117,11 +116,10 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
     const examType = group.exam_type || 'PTS';
     const subject = group.subject || '-';
     const className = meta.class_name || '-';
-    const kkm = Number(meta.kkm ?? 75);
     const roundingMode = String(meta.rounding_mode || 'FLOOR').toUpperCase();
     const today = new Date().toISOString().slice(0, 10);
 
-    sheet.mergeCells('A1:I1');
+    sheet.mergeCells('A1:G1');
     sheet.getCell('A1').value = `REKAP NILAI ${examType} - ${subject}`;
     sheet.getCell('A1').font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF1E5C4E' } };
 
@@ -129,19 +127,15 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
     sheet.getCell('B2').value = examType;
     sheet.getCell('C2').value = 'Mata Pelajaran';
     sheet.getCell('D2').value = subject;
-    sheet.getCell('F2').value = 'Kelas';
-    sheet.getCell('G2').value = className;
-    sheet.getCell('H2').value = 'Tanggal';
-    sheet.getCell('I2').value = today;
+    sheet.getCell('E2').value = 'Tanggal';
+    sheet.getCell('F2').value = today;
 
-    // Place numeric KKM at $G$3 for active Status KKM formulas and Conditional Formatting.
     sheet.getCell('A3').value = 'Pembulatan';
     sheet.getCell('B3').value = roundingMode;
-    sheet.getCell('F3').value = 'KKM';
-    sheet.getCell('G3').value = kkm;
-    sheet.getCell('G3').font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF9A4B1E' } };
+    sheet.getCell('C3').value = 'Kelas';
+    sheet.getCell('D3').value = className;
 
-    for (const ref of ['A2', 'C2', 'F2', 'H2', 'A3', 'F3']) {
+    for (const ref of ['A2', 'C2', 'E2', 'A3', 'C3']) {
         sheet.getCell(ref).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF4D534B' } };
     }
 
@@ -150,11 +144,9 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
         'Jenis Nilai',
         'Mata Pelajaran',
         'Nama Siswa',
-        'Jumlah Benar',
-        'Jumlah Salah',
-        'Total Soal',
+        'Jumlah Skor',
+        'Skor Maksimal',
         'Nilai Akhir',
-        'Status KKM',
     ];
     const headerRow = sheet.getRow(5);
     headers.forEach((title, idx) => {
@@ -170,24 +162,16 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
     sorted.forEach((entry, idx) => {
         const r = firstDataRow + idx;
         const row = sheet.getRow(r);
-        const isExplicitTotal = Number(entry.total_questions) > (Number(entry.correct) + Number(entry.wrong));
 
         row.getCell(1).value = Number(entry.order_no);
         row.getCell(2).value = examType;
         row.getCell(3).value = subject;
         row.getCell(4).value = entry.student_name;
-        row.getCell(5).value = Number(entry.correct);
-        row.getCell(6).value = Number(entry.wrong);
-        row.getCell(7).value = isExplicitTotal
-            ? Number(entry.total_questions)
-            : { formula: `E${r}+F${r}`, result: Number(entry.total_questions) };
-        row.getCell(8).value = {
+        row.getCell(5).value = Number(entry.raw_score);
+        row.getCell(6).value = Number(entry.max_score);
+        row.getCell(7).value = {
             formula: excelScoreFormula(r, roundingMode),
             result: Number(entry.final_score),
-        };
-        row.getCell(9).value = {
-            formula: `IF(H${r}="","",IF(H${r}>=$G$3,"Tuntas","Remedial"))`,
-            result: entry.status,
         };
 
         applyCellBorder(row.getCell(1), 'center');
@@ -197,45 +181,22 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
         applyCellBorder(row.getCell(5), 'right');
         applyCellBorder(row.getCell(6), 'right');
         applyCellBorder(row.getCell(7), 'right');
-        applyCellBorder(row.getCell(8), 'right');
-        applyCellBorder(row.getCell(9), 'center');
 
-        row.getCell(8).numFmt = roundingMode === 'DECIMAL' ? '0.00' : '0';
-        row.getCell(8).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF1C1F1B' } };
+        row.getCell(7).numFmt = roundingMode === 'DECIMAL' ? '0.00' : '0';
+        row.getCell(7).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF1C1F1B' } };
         row.height = 21;
     });
 
     const lastDataRow = Math.max(firstDataRow, firstDataRow + sorted.length - 1);
 
     if (sorted.length > 0) {
-        sheet.addConditionalFormatting({
-            ref: `H${firstDataRow}:I${lastDataRow}`,
-            rules: [
-                {
-                    type: 'expression',
-                    formulae: [`AND($H${firstDataRow}<>"",$H${firstDataRow}<$G$3)`],
-                    style: {
-                        fill: {
-                            type: 'pattern',
-                            pattern: 'solid',
-                            bgColor: { argb: 'FFFCE4E2' },
-                        },
-                        font: {
-                            color: { argb: 'FF5C110C' },
-                            bold: true,
-                        },
-                    },
-                },
-            ],
-        });
-
-        const stats = computeStatistics(sorted, kkm);
+        const stats = computeStatistics(sorted);
         const summaryStart = lastDataRow + 2;
         const summaryRows = [
             [
                 'Rata-rata Kelas',
                 {
-                    formula: `IF(COUNT(H${firstDataRow}:H${lastDataRow})=0,"-",ROUND(AVERAGE(H${firstDataRow}:H${lastDataRow}),2))`,
+                    formula: `IF(COUNT(G${firstDataRow}:G${lastDataRow})=0,"-",ROUND(AVERAGE(G${firstDataRow}:G${lastDataRow}),2))`,
                     result: stats.average ?? '-',
                 },
                 true,
@@ -243,7 +204,7 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
             [
                 'Nilai Tertinggi',
                 {
-                    formula: `IF(COUNT(H${firstDataRow}:H${lastDataRow})=0,"-",MAX(H${firstDataRow}:H${lastDataRow}))`,
+                    formula: `IF(COUNT(G${firstDataRow}:G${lastDataRow})=0,"-",MAX(G${firstDataRow}:G${lastDataRow}))`,
                     result: stats.highest ?? '-',
                 },
                 false,
@@ -251,24 +212,8 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
             [
                 'Nilai Terendah',
                 {
-                    formula: `IF(COUNT(H${firstDataRow}:H${lastDataRow})=0,"-",MIN(H${firstDataRow}:H${lastDataRow}))`,
+                    formula: `IF(COUNT(G${firstDataRow}:G${lastDataRow})=0,"-",MIN(G${firstDataRow}:G${lastDataRow}))`,
                     result: stats.lowest ?? '-',
-                },
-                false,
-            ],
-            [
-                'Jumlah Tuntas',
-                {
-                    formula: `COUNTIF(I${firstDataRow}:I${lastDataRow},"Tuntas")`,
-                    result: stats.tuntas_count,
-                },
-                false,
-            ],
-            [
-                'Jumlah Remedial',
-                {
-                    formula: `COUNTIF(I${firstDataRow}:I${lastDataRow},"Remedial")`,
-                    result: stats.remedial_count,
                 },
                 false,
             ],
@@ -291,89 +236,54 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
     sheet.columns = [
         { width: 14 },
         { width: 12 },
-        { width: 22 },
+        { width: 24 },
         { width: 30 },
         { width: 14 },
-        { width: 14 },
-        { width: 12 },
-        { width: 13 },
         { width: 15 },
+        { width: 14 },
     ];
 }
 
-export async function buildCalculatorWorkbookBuffer(entries, meta) {
+export async function buildSubjectWorkbookBuffer(group, meta) {
     const ExcelJS = getExcelJS();
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'NilaiSiswa';
     workbook.created = new Date();
     workbook.calcProperties.fullCalcOnLoad = true;
 
-    const groups = groupEntriesBySubject(entries, meta);
     const usedNames = new Set();
-
-    if (groups.length === 0) {
-        writeSubjectWorksheet(
-            workbook,
-            {
-                exam_type: meta.exam_type || 'PTS',
-                subject: meta.subject || 'Umum',
-                entries: [],
-            },
-            meta,
-            usedNames,
-        );
-    } else {
-        for (const group of groups) {
-            writeSubjectWorksheet(workbook, group, meta, usedNames);
-        }
-    }
+    writeSubjectWorksheet(workbook, group, meta, usedNames);
 
     return workbook.xlsx.writeBuffer();
 }
 
-export function suggestedExcelFilename(entriesOrMeta, maybeMeta) {
-    const entries = Array.isArray(entriesOrMeta) ? entriesOrMeta : [];
-    const meta = Array.isArray(entriesOrMeta) ? (maybeMeta || {}) : (entriesOrMeta || {});
-
+export function suggestedSubjectFilename(examType, subject) {
     const clean = (val) => String(val || 'Umum')
         .trim()
         .replace(/[^a-zA-Z0-9_-]+/g, '_')
         .replace(/^_+|_+$/g, '')
         .slice(0, 40) || 'Umum';
 
-    const groups = groupEntriesBySubject(entries, meta);
-    if (groups.length > 1) {
-        const types = new Set(groups.map((g) => g.exam_type));
-        const typeLabel = types.size === 1 ? Array.from(types)[0] : 'PTS_PAS';
-
-        return `Rekap_Nilai_${typeLabel}_${groups.length}_Mapel.xlsx`;
-    }
-
-    const single = groups[0] || {
-        exam_type: meta.exam_type || 'PTS',
-        subject: meta.subject || 'Mapel',
-    };
-
-    return `Nilai_${clean(single.exam_type)}_${clean(single.subject)}.xlsx`;
+    return `Nilai_${clean(examType || 'PTS')}_${clean(subject || 'Mapel')}.xlsx`;
 }
 
-export async function downloadCalculatorExcel(entries, meta) {
-    const buffer = await buildCalculatorWorkbookBuffer(entries, meta);
+export async function downloadSubjectExcel(group, meta) {
+    const buffer = await buildSubjectWorkbookBuffer(group, meta);
     const blob = new Blob([buffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = suggestedExcelFilename(entries, meta);
+    anchor.download = suggestedSubjectFilename(group.exam_type, group.subject);
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function writeWorkbookToHandle(fileHandle, entries, meta) {
-    const buffer = await buildCalculatorWorkbookBuffer(entries, meta);
+export async function writeWorkbookToHandle(fileHandle, group, meta) {
+    const buffer = await buildSubjectWorkbookBuffer(group, meta);
     const writable = await fileHandle.createWritable();
     await writable.write(buffer);
     await writable.close();
@@ -418,9 +328,8 @@ export async function parseCalculatorExcel(file, defaults = {}) {
             const examType = String(row.getCell(2).text || sheetExamType || 'PTS').trim().toUpperCase();
             const subject = String(row.getCell(3).text || sheetSubject || '').trim();
             const studentName = String(row.getCell(4).text || '').trim();
-            const correct = readNumericCell(row.getCell(5));
-            const wrong = readNumericCell(row.getCell(6));
-            const totalQuestions = readNumericCell(row.getCell(7));
+            const rawScore = readNumericCell(row.getCell(5));
+            const maxScore = readNumericCell(row.getCell(6));
 
             if (!studentName) {
                 errors.push(`${sheet.name} baris ${rowNumber}: Nama siswa kosong.`);
@@ -428,12 +337,10 @@ export async function parseCalculatorExcel(file, defaults = {}) {
                 return;
             }
 
-            const calc = calculateFromCorrectWrong({
-                correct,
-                wrong,
-                totalQuestions: Number.isInteger(totalQuestions) && totalQuestions > 0 ? totalQuestions : null,
+            const calc = calculateFromScore({
+                rawInput: rawScore,
+                maxScore: Number.isFinite(maxScore) && maxScore > 0 ? maxScore : defaults.max_score,
                 roundingMode: defaults.rounding_mode || 'FLOOR',
-                kkm: defaults.kkm ?? 75,
             });
 
             if (!calc.valid) {
@@ -448,11 +355,9 @@ export async function parseCalculatorExcel(file, defaults = {}) {
                 exam_type: examType === 'PAS' ? 'PAS' : 'PTS',
                 subject: subject || '-',
                 student_name: studentName,
-                correct: calc.correct,
-                wrong: calc.wrong,
-                total_questions: calc.total_questions,
+                raw_score: calc.raw_score,
+                max_score: calc.max_score,
                 final_score: calc.final_score,
-                status: calc.status,
             });
         });
     });

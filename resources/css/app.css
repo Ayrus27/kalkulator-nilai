@@ -366,11 +366,6 @@ body {
   color: var(--md-on-success-container);
 }
 
-.m3-badge-remedial {
-  background-color: var(--md-error-container);
-  color: var(--md-on-error-container);
-}
-
 .m3-badge-neutral {
   background-color: var(--md-surface-high);
   color: var(--md-on-surface-variant);

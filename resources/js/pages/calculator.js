@@ -1,17 +1,19 @@
 import {
-    downloadCalculatorExcel,
+    downloadSubjectExcel,
     groupEntriesBySubject,
     parseCalculatorExcel,
-    suggestedExcelFilename,
+    suggestedSubjectFilename,
     writeWorkbookToHandle,
 } from '../lib/excelService.js';
 import {
-    calculateFromCorrectWrong,
+    calculateFromScore,
     computeStatistics,
     formulaPreviewText,
 } from '../lib/scoreCalculator.js';
 
-const STORAGE_KEY = 'nilaisiswa_calculator_state_v1';
+const STORAGE_KEY = 'nilaisiswa_calculator_state_v2';
+const LEGACY_STORAGE_KEY = 'nilaisiswa_calculator_state_v1';
+const PENDING_SYNC_KEY = 'nilaisiswa_pending_cloud_sync_v1';
 
 export function initCalculatorPage(showSnackbar) {
     const form = document.getElementById('calculator-form');
@@ -22,36 +24,41 @@ export function initCalculatorPage(showSnackbar) {
     let state = loadState();
     let editingId = null;
     let fileHandle = null;
-    let filterMode = 'all';
+    let linkedGroupKey = '';
     let subjectFilter = '';
     let searchQuery = '';
+    let metaDebounceTimer = null;
 
     const subjectInput = document.getElementById('calc-subject');
-    const totalQuestionsInput = document.getElementById('calc-total-questions');
+    const maxScoreInput = document.getElementById('calc-max-score');
     const roundingSelect = document.getElementById('calc-rounding');
-    const kkmInput = document.getElementById('calc-kkm');
     const classNameInput = document.getElementById('calc-class-name');
 
     const orderNoInput = document.getElementById('calc-order-no');
     const studentNameInput = document.getElementById('calc-student-name');
-    const correctInput = document.getElementById('calc-correct');
-    const wrongInput = document.getElementById('calc-wrong');
+    const rawScoreInput = document.getElementById('calc-raw-score');
+    const rawHintEl = document.getElementById('calc-raw-hint');
     const formErrorEl = document.getElementById('calc-form-error');
     const formHeadingEl = document.getElementById('form-mode-heading');
     const submitBtn = document.getElementById('calc-submit-btn');
     const resetBtn = document.getElementById('calc-reset-btn');
 
+    const previewBadgeEl = document.getElementById('preview-exam-badge');
     const previewScoreEl = document.getElementById('preview-score');
-    const previewTotalEl = document.getElementById('preview-total');
-    const previewStatusEl = document.getElementById('preview-status');
+    const previewRatioEl = document.getElementById('preview-ratio');
     const previewFormulaEl = document.getElementById('preview-formula');
 
+    const dbSyncBadgeEl = document.getElementById('db-sync-badge');
+    const dbRefreshBtn = document.getElementById('db-refresh-btn');
+    const dbErrorBannerEl = document.getElementById('db-error-banner');
+    const dbErrorMsgEl = document.getElementById('db-error-msg');
+    const dbRetryBtn = document.getElementById('db-retry-btn');
+
+    const excelStatusEl = document.getElementById('excel-connection-status');
+    const excelEmptyEl = document.getElementById('excel-empty-subjects');
+    const excelSubjectListEl = document.getElementById('excel-subject-list');
     const connectBtn = document.getElementById('connect-excel-btn');
     const connectLabelEl = document.getElementById('connect-excel-label');
-    const excelStatusEl = document.getElementById('excel-connection-status');
-    const excelSheetsNoteEl = document.getElementById('excel-sheets-note');
-    const downloadBtn = document.getElementById('download-excel-btn');
-    const downloadFilteredBtn = document.getElementById('download-filtered-excel-btn');
     const importBtn = document.getElementById('import-excel-btn');
     const importFileInput = document.getElementById('import-excel-file');
 
@@ -69,23 +76,208 @@ export function initCalculatorPage(showSnackbar) {
     const summaryAvgEl = document.getElementById('summary-avg');
     const summaryMaxEl = document.getElementById('summary-max');
     const summaryMinEl = document.getElementById('summary-min');
-    const summaryPassEl = document.getElementById('summary-pass');
+
+    function setDbStatus(mode, text, errorDetail = '') {
+        if (dbSyncBadgeEl) {
+            dbSyncBadgeEl.textContent = text;
+            dbSyncBadgeEl.className = 'm3-badge ' + (
+                mode === 'synced'
+                    ? 'm3-badge-success'
+                    : mode === 'syncing'
+                        ? 'm3-badge-accent'
+                        : 'm3-badge-neutral'
+            );
+        }
+        if (dbErrorBannerEl) {
+            dbErrorBannerEl.hidden = mode !== 'offline';
+        }
+        if (dbErrorMsgEl && errorDetail) {
+            dbErrorMsgEl.textContent = errorDetail;
+        }
+    }
+
+    function hasPendingSync() {
+        try {
+            return localStorage.getItem(PENDING_SYNC_KEY) === '1';
+        } catch {
+            return false;
+        }
+    }
+
+    function setPendingSync(flag) {
+        try {
+            if (flag) {
+                localStorage.setItem(PENDING_SYNC_KEY, '1');
+            } else {
+                localStorage.removeItem(PENDING_SYNC_KEY);
+            }
+        } catch {
+            // Ignore storage block.
+        }
+    }
+
+    async function cloudRequest(method, body = null) {
+        const res = await fetch('/api/scores', {
+            method,
+            headers: {
+                Accept: 'application/json',
+                ...(body ? { 'Content-Type': 'application/json' } : {}),
+            },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+
+        const text = await res.text();
+        let data = {};
+        try {
+            data = text ? JSON.parse(text) : {};
+        } catch {
+            data = { message: text };
+        }
+
+        if (!res.ok) {
+            throw new Error(data.message || `Gagal terhubung ke server (HTTP ${res.status}).`);
+        }
+
+        return data;
+    }
+
+    async function pushFullSync(silent = false) {
+        setDbStatus('syncing', 'Menyimpan ke Firebase...');
+        try {
+            await cloudRequest('POST', {
+                action: 'sync',
+                meta: state.meta,
+                entries: state.entries,
+            });
+            setPendingSync(false);
+            setDbStatus('synced', 'Tersimpan di Firebase');
+            if (!silent) {
+                showSnackbar('Data berhasil disinkronkan ke Firebase Realtime Database.');
+            }
+        } catch (err) {
+            setPendingSync(true);
+            setDbStatus('offline', 'Mode Offline (Lokal)', `${err.message} Data aman di browser Anda.`);
+        }
+    }
+
+    async function pushEntryUpsert(record) {
+        setDbStatus('syncing', 'Menyimpan ke Firebase...');
+        try {
+            await cloudRequest('POST', {
+                action: 'upsert',
+                meta: state.meta,
+                entry: record,
+            });
+            setPendingSync(false);
+            setDbStatus('synced', 'Tersimpan di Firebase');
+        } catch (err) {
+            setPendingSync(true);
+            setDbStatus('offline', 'Mode Offline (Lokal)', `${err.message} Data tersimpan lokal dan siap disinkronkan ulang.`);
+        }
+    }
+
+    async function pushEntryDelete(entryId) {
+        setDbStatus('syncing', 'Menghapus di Firebase...');
+        try {
+            await cloudRequest('POST', {
+                action: 'delete',
+                id: entryId,
+            });
+            setPendingSync(false);
+            setDbStatus('synced', 'Tersimpan di Firebase');
+        } catch (err) {
+            setPendingSync(true);
+            setDbStatus('offline', 'Mode Offline (Lokal)', `${err.message}`);
+        }
+    }
+
+    function scheduleMetaSync() {
+        clearTimeout(metaDebounceTimer);
+        metaDebounceTimer = setTimeout(async () => {
+            setDbStatus('syncing', 'Menyimpan ke Firebase...');
+            try {
+                await cloudRequest('POST', {
+                    action: 'meta',
+                    meta: state.meta,
+                });
+                setDbStatus('synced', 'Tersimpan di Firebase');
+            } catch (err) {
+                setPendingSync(true);
+                setDbStatus('offline', 'Mode Offline (Lokal)', err.message);
+            }
+        }, 650);
+    }
+
+    async function hydrateFromCloud(manual = false) {
+        setDbStatus('syncing', 'Menghubungkan Firebase...');
+        try {
+            if (hasPendingSync()) {
+                await pushFullSync(!manual);
+
+                return;
+            }
+
+            const remote = await cloudRequest('GET');
+            const remoteEntries = Array.isArray(remote.entries) ? remote.entries : [];
+            const remoteMeta = remote.meta || {};
+
+            if (remoteEntries.length === 0 && state.entries.length > 0) {
+                await pushFullSync(true);
+
+                return;
+            }
+
+            state = {
+                meta: {
+                    exam_type: remoteMeta.exam_type === 'PAS' ? 'PAS' : 'PTS',
+                    subject: String(remoteMeta.subject ?? state.meta.subject ?? ''),
+                    max_score: Number(remoteMeta.max_score) > 0 ? Number(remoteMeta.max_score) : state.meta.max_score,
+                    rounding_mode: String(remoteMeta.rounding_mode || state.meta.rounding_mode || 'FLOOR').toUpperCase(),
+                    class_name: String(remoteMeta.class_name ?? state.meta.class_name ?? ''),
+                },
+                entries: remoteEntries,
+            };
+
+            persistState();
+            syncMetaInputsFromState();
+            if (!editingId && orderNoInput) {
+                orderNoInput.value = String(nextOrderNo());
+            }
+            updateLiveCalculatorPreview();
+            renderAll();
+            setPendingSync(false);
+            setDbStatus('synced', 'Tersimpan di Firebase');
+
+            if (manual) {
+                showSnackbar(`Data diperbarui dari Firebase (${remoteEntries.length} siswa).`);
+            }
+        } catch (err) {
+            setDbStatus('offline', 'Mode Offline (Lokal)', `${err.message} Menggunakan data lokal browser.`);
+            if (manual) {
+                showSnackbar(err.message, 'error');
+            }
+        }
+    }
 
     function loadState() {
         const defaults = {
             meta: {
                 exam_type: 'PTS',
                 subject: '',
-                total_questions: '',
+                max_score: 100,
                 rounding_mode: 'FLOOR',
-                kkm: 75,
                 class_name: '',
             },
             entries: [],
         };
 
         try {
-            const raw = localStorage.getItem(STORAGE_KEY);
+            let raw = localStorage.getItem(STORAGE_KEY);
+            let fromLegacy = false;
+            if (!raw) {
+                raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+                fromLegacy = Boolean(raw);
+            }
             if (!raw) {
                 return defaults;
             }
@@ -94,9 +286,52 @@ export function initCalculatorPage(showSnackbar) {
                 return defaults;
             }
 
+            const rawMeta = parsed.meta || {};
+            const migratedMeta = {
+                exam_type: rawMeta.exam_type === 'PAS' ? 'PAS' : 'PTS',
+                subject: String(rawMeta.subject || ''),
+                max_score: Number(rawMeta.max_score || rawMeta.total_questions) > 0
+                    ? Number(rawMeta.max_score || rawMeta.total_questions)
+                    : 100,
+                rounding_mode: String(rawMeta.rounding_mode || 'FLOOR').toUpperCase(),
+                class_name: String(rawMeta.class_name || ''),
+            };
+
+            const migratedEntries = Array.isArray(parsed.entries)
+                ? parsed.entries
+                    .map((item) => {
+                        const rawScore = item.raw_score ?? item.correct;
+                        const maxScore = item.max_score ?? item.total_questions ?? migratedMeta.max_score;
+                        const calc = calculateFromScore({
+                            rawInput: rawScore,
+                            maxScore,
+                            roundingMode: migratedMeta.rounding_mode,
+                        });
+                        if (!calc.valid) {
+                            return null;
+                        }
+
+                        return {
+                            id: String(item.id || `std_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
+                            order_no: Number(item.order_no) || 1,
+                            exam_type: item.exam_type === 'PAS' ? 'PAS' : 'PTS',
+                            subject: String(item.subject || migratedMeta.subject || '-'),
+                            student_name: String(item.student_name || ''),
+                            raw_score: calc.raw_score,
+                            max_score: calc.max_score,
+                            final_score: calc.final_score,
+                        };
+                    })
+                    .filter(Boolean)
+                : [];
+
+            if (fromLegacy) {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ meta: migratedMeta, entries: migratedEntries }));
+            }
+
             return {
-                meta: { ...defaults.meta, ...(parsed.meta || {}) },
-                entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+                meta: migratedMeta,
+                entries: migratedEntries,
             };
         } catch {
             return defaults;
@@ -111,25 +346,11 @@ export function initCalculatorPage(showSnackbar) {
         }
     }
 
-    async function syncConnectedExcel(reason = 'updated') {
-        if (!fileHandle) {
-            return;
-        }
+    function activeGroupKey() {
+        const examType = state.meta.exam_type === 'PAS' ? 'PAS' : 'PTS';
+        const subj = String(subjectInput?.value ?? state.meta.subject ?? '').trim() || 'Umum';
 
-        try {
-            await writeWorkbookToHandle(fileHandle, state.entries, state.meta);
-            if (excelStatusEl) {
-                excelStatusEl.textContent = `Terhubung ke "${fileHandle.name}" (tersinkron otomatis).`;
-            }
-            if (reason === 'connected') {
-                showSnackbar(`Terhubung ke file Excel "${fileHandle.name}".`);
-            }
-        } catch (err) {
-            if (excelStatusEl) {
-                excelStatusEl.textContent = `Gagal menulis otomatis ke "${fileHandle.name}": ${err.message}. Gunakan Download Excel sebagai cadangan.`;
-            }
-            showSnackbar('Sinkronisasi otomatis ke file Excel gagal.', 'error');
-        }
+        return `${examType}::${subj.toLowerCase()}`;
     }
 
     function entryGroupKey(entry) {
@@ -137,6 +358,34 @@ export function initCalculatorPage(showSnackbar) {
         const subj = String(entry.subject || '').trim() || 'Umum';
 
         return `${examType}::${subj.toLowerCase()}`;
+    }
+
+    async function syncConnectedExcel(reason = 'updated') {
+        if (!fileHandle || !linkedGroupKey) {
+            return;
+        }
+
+        const groups = groupEntriesBySubject(state.entries, state.meta);
+        const targetGroup = groups.find((g) => g.key === linkedGroupKey) || {
+            exam_type: state.meta.exam_type,
+            subject: state.meta.subject || 'Umum',
+            entries: [],
+        };
+
+        try {
+            await writeWorkbookToHandle(fileHandle, targetGroup, state.meta);
+            if (excelStatusEl) {
+                excelStatusEl.textContent = `Terhubung ke "${fileHandle.name}" (${targetGroup.exam_type} - ${targetGroup.subject}, tersinkron otomatis).`;
+            }
+            if (reason === 'connected') {
+                showSnackbar(`Terhubung ke file Excel "${fileHandle.name}".`);
+            }
+        } catch (err) {
+            if (excelStatusEl) {
+                excelStatusEl.textContent = `Gagal menulis otomatis ke "${fileHandle.name}": ${err.message}.`;
+            }
+            showSnackbar('Sinkronisasi otomatis ke file Excel gagal.', 'error');
+        }
     }
 
     function nextOrderNo() {
@@ -164,21 +413,21 @@ export function initCalculatorPage(showSnackbar) {
             const active = btn.getAttribute('data-exam-type') === state.meta.exam_type;
             btn.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
+        if (previewBadgeEl) {
+            previewBadgeEl.textContent = state.meta.exam_type || 'PTS';
+        }
         if (subjectInput) {
             subjectInput.value = state.meta.subject || '';
         }
-        if (totalQuestionsInput) {
-            totalQuestionsInput.value = state.meta.total_questions || '';
+        if (maxScoreInput) {
+            maxScoreInput.value = String(state.meta.max_score ?? 100);
         }
-        document.querySelectorAll('[data-total-preset]').forEach((chip) => {
-            const active = (chip.getAttribute('data-total-preset') || '') === String(state.meta.total_questions || '');
+        document.querySelectorAll('[data-max-preset]').forEach((chip) => {
+            const active = Number(chip.getAttribute('data-max-preset')) === Number(state.meta.max_score);
             chip.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
         if (roundingSelect) {
             roundingSelect.value = state.meta.rounding_mode || 'FLOOR';
-        }
-        if (kkmInput) {
-            kkmInput.value = String(state.meta.kkm ?? 75);
         }
         if (classNameInput) {
             classNameInput.value = state.meta.class_name || '';
@@ -186,49 +435,48 @@ export function initCalculatorPage(showSnackbar) {
     }
 
     function updateLiveCalculatorPreview() {
-        const cVal = correctInput?.value ?? '';
-        const wVal = wrongInput?.value ?? '';
-        const totalSetting = totalQuestionsInput?.value ?? '';
+        const rawVal = rawScoreInput?.value ?? '';
+        const maxVal = maxScoreInput?.value ?? state.meta.max_score;
         const mode = state.meta.rounding_mode;
-        const kkm = Number(state.meta.kkm ?? 75);
 
+        if (previewBadgeEl) {
+            previewBadgeEl.textContent = state.meta.exam_type || 'PTS';
+        }
         if (previewFormulaEl) {
-            previewFormulaEl.textContent = `Rumus aktif: ${formulaPreviewText(mode, 'Benar', 'Total Soal')}`;
+            previewFormulaEl.textContent = `Rumus aktif: ${formulaPreviewText(mode, 'Jumlah Skor', 'Skor Maks')}`;
         }
 
-        if (String(cVal).trim() === '' && String(wVal).trim() === '') {
+        if (String(rawVal).trim() === '') {
             if (previewScoreEl) {
                 previewScoreEl.textContent = '-';
             }
-            if (previewTotalEl) {
-                previewTotalEl.textContent = totalSetting ? String(totalSetting) : '-';
+            if (previewRatioEl) {
+                previewRatioEl.textContent = maxVal ? `- / ${maxVal}` : '-';
             }
-            if (previewStatusEl) {
-                previewStatusEl.textContent = 'Menunggu input';
-                previewStatusEl.className = 'm3-badge m3-badge-neutral';
+            if (rawHintEl) {
+                rawHintEl.textContent = 'Isi angka langsung atau gunakan tanda + untuk menjumlahkan skor bagian.';
+                rawHintEl.className = 'text-xs text-on-surface-variant mt-1.5 tabular-nums';
             }
 
             return;
         }
 
-        const result = calculateFromCorrectWrong({
-            correct: cVal === '' ? 0 : Number(cVal),
-            wrong: wVal === '' ? 0 : Number(wVal),
-            totalQuestions: totalSetting,
+        const result = calculateFromScore({
+            rawInput: rawVal,
+            maxScore: maxVal,
             roundingMode: mode,
-            kkm,
         });
 
         if (!result.valid) {
             if (previewScoreEl) {
                 previewScoreEl.textContent = '-';
             }
-            if (previewTotalEl) {
-                previewTotalEl.textContent = totalSetting ? String(totalSetting) : '-';
+            if (previewRatioEl) {
+                previewRatioEl.textContent = maxVal ? `- / ${maxVal}` : '-';
             }
-            if (previewStatusEl) {
-                previewStatusEl.textContent = 'Periksa input';
-                previewStatusEl.className = 'm3-badge m3-badge-remedial';
+            if (rawHintEl) {
+                rawHintEl.textContent = result.error;
+                rawHintEl.className = 'text-xs text-error font-semibold mt-1.5 tabular-nums';
             }
 
             return;
@@ -237,34 +485,28 @@ export function initCalculatorPage(showSnackbar) {
         if (previewScoreEl) {
             previewScoreEl.textContent = String(result.final_score);
         }
-        if (previewTotalEl) {
-            previewTotalEl.textContent = String(result.total_questions);
-        }
-        if (previewStatusEl) {
-            if (result.status === 'Tuntas') {
-                previewStatusEl.innerHTML = '<span aria-hidden="true">&#10003;</span> Tuntas';
-                previewStatusEl.className = 'm3-badge m3-badge-success';
-            } else {
-                previewStatusEl.innerHTML = '<span aria-hidden="true">!</span> Remedial';
-                previewStatusEl.className = 'm3-badge m3-badge-remedial';
-            }
+        if (previewRatioEl) {
+            previewRatioEl.textContent = `${result.raw_score} / ${result.max_score}`;
         }
         if (previewFormulaEl) {
-            previewFormulaEl.textContent = `Rumus aktif: ${formulaPreviewText(mode, String(result.correct), String(result.total_questions))} = ${result.final_score}`;
+            previewFormulaEl.textContent = `Rumus aktif: ${formulaPreviewText(mode, String(result.raw_score), String(result.max_score))} = ${result.final_score}`;
+        }
+        if (rawHintEl) {
+            rawHintEl.textContent = result.isExpression
+                ? `Hasil penjumlahan: ${result.terms.join(' + ')} = ${result.raw_score} (dari maksimal ${result.max_score})`
+                : `Skor tercatat: ${result.raw_score} dari maksimal ${result.max_score}`;
+            rawHintEl.className = 'text-xs text-primary font-semibold mt-1.5 tabular-nums';
         }
     }
 
     function recalculateStoredEntries() {
         const mode = state.meta.rounding_mode;
-        const kkm = Number(state.meta.kkm ?? 75);
 
         state.entries = state.entries.map((entry) => {
-            const recalc = calculateFromCorrectWrong({
-                correct: entry.correct,
-                wrong: entry.wrong,
-                totalQuestions: entry.total_questions,
+            const recalc = calculateFromScore({
+                rawInput: entry.raw_score,
+                maxScore: entry.max_score,
                 roundingMode: mode,
-                kkm,
             });
             if (!recalc.valid) {
                 return entry;
@@ -273,17 +515,8 @@ export function initCalculatorPage(showSnackbar) {
             return {
                 ...entry,
                 final_score: recalc.final_score,
-                status: recalc.status,
             };
         });
-    }
-
-    function statusBadgeHtml(status) {
-        if (status === 'Tuntas') {
-            return '<span class="m3-badge m3-badge-success"><span aria-hidden="true">&#10003;</span> Tuntas</span>';
-        }
-
-        return '<span class="m3-badge m3-badge-remedial"><span aria-hidden="true">!</span> Remedial</span>';
     }
 
     function filteredEntries() {
@@ -303,12 +536,6 @@ export function initCalculatorPage(showSnackbar) {
 
         return sorted.filter((entry) => {
             if (subjectFilter !== '' && entryGroupKey(entry) !== subjectFilter) {
-                return false;
-            }
-            if (filterMode === 'tuntas' && entry.status !== 'Tuntas') {
-                return false;
-            }
-            if (filterMode === 'remedial' && entry.status !== 'Remedial') {
                 return false;
             }
             if (q !== '') {
@@ -339,35 +566,72 @@ export function initCalculatorPage(showSnackbar) {
         subjectFilterSelect.value = subjectFilter;
     }
 
+    function renderPerSubjectDownloads(groups) {
+        if (!excelEmptyEl || !excelSubjectListEl) {
+            return;
+        }
+
+        if (groups.length === 0) {
+            excelEmptyEl.hidden = false;
+            excelSubjectListEl.hidden = true;
+            excelSubjectListEl.innerHTML = '';
+
+            return;
+        }
+
+        excelEmptyEl.hidden = true;
+        excelSubjectListEl.hidden = false;
+        excelSubjectListEl.innerHTML = groups.map((group) => {
+            const stats = computeStatistics(group.entries);
+
+            return `
+                <div class="p-3 rounded-xl bg-surface-container border border-outline-variant flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="text-sm font-semibold text-on-surface truncate">${escapeHtml(group.exam_type)} - ${escapeHtml(group.subject)}</p>
+                        <p class="text-xs text-on-surface-variant tabular-nums">
+                            ${stats.count} siswa | Rata-rata ${stats.average ?? '-'}
+                        </p>
+                    </div>
+                    <button type="button" data-download-group="${escapeHtml(group.key)}" class="m3-btn m3-btn-filled text-xs shrink-0">
+                        Download .xlsx
+                    </button>
+                </div>
+            `;
+        }).join('');
+
+        excelSubjectListEl.querySelectorAll('[data-download-group]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const key = btn.getAttribute('data-download-group');
+                const targetGroup = groups.find((g) => g.key === key);
+                if (!targetGroup) {
+                    return;
+                }
+                try {
+                    btn.disabled = true;
+                    await downloadSubjectExcel(targetGroup, state.meta);
+                    showSnackbar(`File Excel "${suggestedSubjectFilename(targetGroup.exam_type, targetGroup.subject)}" berhasil diunduh.`);
+                } catch (err) {
+                    showSnackbar(err.message, 'error');
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+        });
+    }
+
     function renderAll() {
         const totalEntries = state.entries.length;
         const groups = groupEntriesBySubject(state.entries, state.meta);
         syncSubjectFilterOptions(groups);
+        renderPerSubjectDownloads(groups);
 
         const scopeEntries = subjectFilter !== ''
             ? state.entries.filter((entry) => entryGroupKey(entry) === subjectFilter)
             : state.entries;
-        const stats = computeStatistics(scopeEntries, state.meta.kkm);
-
-        if (excelSheetsNoteEl) {
-            if (groups.length > 1) {
-                excelSheetsNoteEl.textContent = `${groups.length} mata pelajaran/jenis nilai akan dipisahkan ke ${groups.length} sheet berbeda saat diunduh ke Excel.`;
-                excelSheetsNoteEl.hidden = false;
-            } else {
-                excelSheetsNoteEl.hidden = true;
-                excelSheetsNoteEl.textContent = '';
-            }
-        }
-
-        if (downloadFilteredBtn) {
-            downloadFilteredBtn.hidden = subjectFilter === '' || scopeEntries.length === 0;
-        }
+        const stats = computeStatistics(scopeEntries);
 
         if (navCountEl) {
             navCountEl.textContent = String(totalEntries);
-        }
-        if (downloadBtn) {
-            downloadBtn.disabled = totalEntries === 0;
         }
         if (clearAllBtn) {
             clearAllBtn.hidden = totalEntries === 0;
@@ -384,11 +648,6 @@ export function initCalculatorPage(showSnackbar) {
         }
         if (summaryMinEl) {
             summaryMinEl.textContent = stats.lowest !== null ? String(stats.lowest) : '-';
-        }
-        if (summaryPassEl) {
-            summaryPassEl.textContent = stats.pass_rate !== null
-                ? `${stats.pass_rate}% (${stats.tuntas_count} Tuntas, ${stats.remedial_count} Remedial)`
-                : '-';
         }
 
         if (emptyEl) {
@@ -413,11 +672,9 @@ export function initCalculatorPage(showSnackbar) {
                     <td class="px-3 py-2.5"><span class="m3-badge m3-badge-neutral">${escapeHtml(entry.exam_type)}</span></td>
                     <td class="px-3 py-2.5 text-sm text-on-surface-variant">${escapeHtml(entry.subject || '-')}</td>
                     <td class="px-3 py-2.5 font-semibold text-on-surface">${escapeHtml(entry.student_name)}</td>
-                    <td class="px-3 py-2.5 text-right tabular-nums text-sm">${entry.correct}</td>
-                    <td class="px-3 py-2.5 text-right tabular-nums text-sm">${entry.wrong}</td>
-                    <td class="px-3 py-2.5 text-right tabular-nums text-sm text-on-surface-variant">${entry.total_questions}</td>
-                    <td class="px-3 py-2.5 text-right tabular-nums text-base font-bold text-on-surface">${entry.final_score}</td>
-                    <td class="px-3 py-2.5">${statusBadgeHtml(entry.status)}</td>
+                    <td class="px-3 py-2.5 text-right tabular-nums text-sm">${entry.raw_score}</td>
+                    <td class="px-3 py-2.5 text-right tabular-nums text-sm text-on-surface-variant">${entry.max_score}</td>
+                    <td class="px-3 py-2.5 text-right tabular-nums text-base font-bold text-primary">${entry.final_score}</td>
                     <td class="px-3 py-2.5 text-right whitespace-nowrap">
                         <button type="button" data-edit-entry="${entry.id}" class="m3-btn m3-btn-text text-xs">Edit</button>
                         <button type="button" data-delete-entry="${entry.id}" class="m3-btn m3-btn-text text-xs text-error">Hapus</button>
@@ -436,15 +693,14 @@ export function initCalculatorPage(showSnackbar) {
                             </p>
                             <p class="font-semibold text-base text-on-surface">${escapeHtml(entry.student_name)}</p>
                         </div>
-                        ${statusBadgeHtml(entry.status)}
+                        <span class="font-serif text-2xl font-bold tabular-nums text-primary">${entry.final_score}</span>
                     </div>
-                    <div class="flex items-center justify-between gap-2 text-sm tabular-nums">
-                        <span class="text-on-surface-variant">Benar <strong>${entry.correct}</strong> / Salah <strong>${entry.wrong}</strong> (Total ${entry.total_questions})</span>
-                        <span class="text-xl font-bold text-on-surface">${entry.final_score}</span>
-                    </div>
-                    <div class="flex justify-end gap-2">
-                        <button type="button" data-edit-entry="${entry.id}" class="m3-btn m3-btn-outlined text-xs">Edit</button>
-                        <button type="button" data-delete-entry="${entry.id}" class="m3-btn m3-btn-text text-xs text-error">Hapus</button>
+                    <div class="flex items-center justify-between gap-2 text-sm tabular-nums text-on-surface-variant">
+                        <span>Skor: <strong class="text-on-surface">${entry.raw_score}</strong> / ${entry.max_score}</span>
+                        <div class="flex gap-1">
+                            <button type="button" data-edit-entry="${entry.id}" class="m3-btn m3-btn-outlined text-xs">Edit</button>
+                            <button type="button" data-delete-entry="${entry.id}" class="m3-btn m3-btn-text text-xs text-error">Hapus</button>
+                        </div>
                     </div>
                 </div>
             `).join('');
@@ -468,6 +724,7 @@ export function initCalculatorPage(showSnackbar) {
         if (entry.subject && entry.subject !== '-') {
             state.meta.subject = entry.subject;
         }
+        state.meta.max_score = entry.max_score;
         syncMetaInputsFromState();
 
         if (orderNoInput) {
@@ -476,11 +733,8 @@ export function initCalculatorPage(showSnackbar) {
         if (studentNameInput) {
             studentNameInput.value = entry.student_name;
         }
-        if (correctInput) {
-            correctInput.value = String(entry.correct);
-        }
-        if (wrongInput) {
-            wrongInput.value = String(entry.wrong);
+        if (rawScoreInput) {
+            rawScoreInput.value = String(entry.raw_score);
         }
         if (formHeadingEl) {
             formHeadingEl.textContent = `Edit Data: ${entry.student_name}`;
@@ -507,11 +761,8 @@ export function initCalculatorPage(showSnackbar) {
         if (studentNameInput) {
             studentNameInput.value = '';
         }
-        if (correctInput) {
-            correctInput.value = '';
-        }
-        if (wrongInput) {
-            wrongInput.value = '';
+        if (rawScoreInput) {
+            rawScoreInput.value = '';
         }
         if (formHeadingEl) {
             formHeadingEl.textContent = 'Input Skor Siswa';
@@ -535,11 +786,14 @@ export function initCalculatorPage(showSnackbar) {
         }
         persistState();
         renderAll();
-        await syncConnectedExcel('deleted');
+        await Promise.all([
+            pushEntryDelete(entryId),
+            syncConnectedExcel('deleted'),
+        ]);
         showSnackbar('Baris nilai siswa dihapus.');
     }
 
-    // Bind Exam Config Controls
+    // Exam Config Controls
     document.querySelectorAll('[data-exam-type]').forEach((btn) => {
         btn.addEventListener('click', () => {
             state.meta.exam_type = btn.getAttribute('data-exam-type') || 'PTS';
@@ -549,6 +803,7 @@ export function initCalculatorPage(showSnackbar) {
             }
             persistState();
             updateLiveCalculatorPreview();
+            scheduleMetaSync();
         });
     });
 
@@ -559,38 +814,37 @@ export function initCalculatorPage(showSnackbar) {
                 orderNoInput.value = String(nextOrderNo());
             }
             persistState();
+            scheduleMetaSync();
         });
     }
 
-    document.querySelectorAll('[data-total-preset]').forEach((chip) => {
+    document.querySelectorAll('[data-max-preset]').forEach((chip) => {
         chip.addEventListener('click', () => {
-            const val = chip.getAttribute('data-total-preset') || '';
-            state.meta.total_questions = val;
-            if (totalQuestionsInput) {
-                totalQuestionsInput.value = val;
+            const val = Number(chip.getAttribute('data-max-preset') || 100);
+            state.meta.max_score = val;
+            if (maxScoreInput) {
+                maxScoreInput.value = String(val);
             }
             syncMetaInputsFromState();
             persistState();
-            if (val && correctInput && correctInput.value !== '') {
-                const c = Number(correctInput.value);
-                const t = Number(val);
-                if (Number.isInteger(c) && c >= 0 && c <= t && wrongInput) {
-                    wrongInput.value = String(t - c);
-                }
-            }
             updateLiveCalculatorPreview();
+            scheduleMetaSync();
         });
     });
 
-    if (totalQuestionsInput) {
-        totalQuestionsInput.addEventListener('input', () => {
-            state.meta.total_questions = totalQuestionsInput.value.trim();
-            document.querySelectorAll('[data-total-preset]').forEach((chip) => {
-                const active = (chip.getAttribute('data-total-preset') || '') === state.meta.total_questions;
+    if (maxScoreInput) {
+        maxScoreInput.addEventListener('input', () => {
+            const num = Number(maxScoreInput.value);
+            if (Number.isFinite(num) && num > 0) {
+                state.meta.max_score = num;
+            }
+            document.querySelectorAll('[data-max-preset]').forEach((chip) => {
+                const active = Number(chip.getAttribute('data-max-preset')) === Number(maxScoreInput.value);
                 chip.setAttribute('aria-pressed', active ? 'true' : 'false');
             });
             persistState();
             updateLiveCalculatorPreview();
+            scheduleMetaSync();
         });
     }
 
@@ -601,18 +855,10 @@ export function initCalculatorPage(showSnackbar) {
             persistState();
             updateLiveCalculatorPreview();
             renderAll();
-            await syncConnectedExcel('recalculated');
-        });
-    }
-
-    if (kkmInput) {
-        kkmInput.addEventListener('change', async () => {
-            state.meta.kkm = Math.max(0, Math.min(100, Number(kkmInput.value) || 75));
-            recalculateStoredEntries();
-            persistState();
-            updateLiveCalculatorPreview();
-            renderAll();
-            await syncConnectedExcel('recalculated');
+            await Promise.all([
+                pushFullSync(true),
+                syncConnectedExcel('recalculated'),
+            ]);
         });
     }
 
@@ -620,23 +866,12 @@ export function initCalculatorPage(showSnackbar) {
         classNameInput.addEventListener('input', () => {
             state.meta.class_name = classNameInput.value;
             persistState();
+            scheduleMetaSync();
         });
     }
 
-    // Auto-fill wrong count when Total Soal is set and user enters Correct count.
-    if (correctInput) {
-        correctInput.addEventListener('input', () => {
-            const totalSetting = Number(totalQuestionsInput?.value || '');
-            const c = Number(correctInput.value);
-            if (totalSetting > 0 && Number.isInteger(c) && c >= 0 && c <= totalSetting && wrongInput) {
-                wrongInput.value = String(totalSetting - c);
-            }
-            updateLiveCalculatorPreview();
-        });
-    }
-
-    if (wrongInput) {
-        wrongInput.addEventListener('input', updateLiveCalculatorPreview);
+    if (rawScoreInput) {
+        rawScoreInput.addEventListener('input', updateLiveCalculatorPreview);
     }
 
     form.addEventListener('submit', async (event) => {
@@ -649,7 +884,7 @@ export function initCalculatorPage(showSnackbar) {
         const subject = (subjectInput?.value || '').trim();
         const orderNo = Number(orderNoInput?.value || 1);
         const studentName = (studentNameInput?.value || '').trim();
-        const totalSetting = totalQuestionsInput?.value || '';
+        const maxScoreVal = maxScoreInput?.value || state.meta.max_score;
 
         if (!subject) {
             showFormError('Masukkan nama mata pelajaran terlebih dahulu.');
@@ -670,17 +905,15 @@ export function initCalculatorPage(showSnackbar) {
             return;
         }
 
-        const calc = calculateFromCorrectWrong({
-            correct: correctInput?.value,
-            wrong: wrongInput?.value,
-            totalQuestions: totalSetting,
+        const calc = calculateFromScore({
+            rawInput: rawScoreInput?.value,
+            maxScore: maxScoreVal,
             roundingMode: state.meta.rounding_mode,
-            kkm: state.meta.kkm,
         });
 
         if (!calc.valid) {
             showFormError(calc.error);
-            correctInput?.focus();
+            rawScoreInput?.focus();
 
             return;
         }
@@ -691,26 +924,29 @@ export function initCalculatorPage(showSnackbar) {
             exam_type: state.meta.exam_type,
             subject,
             student_name: studentName,
-            correct: calc.correct,
-            wrong: calc.wrong,
-            total_questions: calc.total_questions,
+            raw_score: calc.raw_score,
+            max_score: calc.max_score,
             final_score: calc.final_score,
-            status: calc.status,
+            updated_at: new Date().toISOString(),
         };
 
         if (editingId) {
             state.entries = state.entries.map((item) => (item.id === editingId ? record : item));
-            showSnackbar(`Data "${studentName}" diperbarui (${calc.final_score}).`);
+            showSnackbar(`Data "${studentName}" diperbarui (Nilai ${calc.final_score}).`);
         } else {
             state.entries.push(record);
-            showSnackbar(`"${studentName}" ditambahkan (${calc.final_score} - ${calc.status}).`);
+            showSnackbar(`"${studentName}" ditambahkan (${calc.raw_score}/${calc.max_score} -> Nilai ${calc.final_score}).`);
         }
 
         persistState();
         renderAll();
         resetEntryForm();
-        await syncConnectedExcel('saved');
         studentNameInput?.focus();
+
+        await Promise.all([
+            pushEntryUpsert(record),
+            syncConnectedExcel('saved'),
+        ]);
     });
 
     function showFormError(message) {
@@ -728,7 +964,7 @@ export function initCalculatorPage(showSnackbar) {
         });
     }
 
-    // Excel File System Access API connection
+    // Excel File System Access API connection (scoped to active subject)
     if (connectBtn) {
         if (typeof window.showSaveFilePicker !== 'function') {
             connectBtn.disabled = true;
@@ -739,13 +975,14 @@ export function initCalculatorPage(showSnackbar) {
 
         connectBtn.addEventListener('click', async () => {
             if (typeof window.showSaveFilePicker !== 'function') {
-                showSnackbar('Browser Anda tidak mendukung akses file langsung; gunakan Download Excel (.xlsx).', 'error');
+                showSnackbar('Browser Anda tidak mendukung akses file langsung; gunakan tombol Download .xlsx per mata pelajaran.', 'error');
 
                 return;
             }
+            const subj = (subjectInput?.value || state.meta.subject || '').trim() || 'Umum';
             try {
                 fileHandle = await window.showSaveFilePicker({
-                    suggestedName: suggestedExcelFilename(state.entries, state.meta),
+                    suggestedName: suggestedSubjectFilename(state.meta.exam_type, subj),
                     types: [
                         {
                             description: 'Microsoft Excel Workbook (.xlsx)',
@@ -755,6 +992,7 @@ export function initCalculatorPage(showSnackbar) {
                         },
                     ],
                 });
+                linkedGroupKey = activeGroupKey();
                 if (connectLabelEl) {
                     connectLabelEl.textContent = `Terhubung: ${fileHandle.name}`;
                 }
@@ -765,55 +1003,6 @@ export function initCalculatorPage(showSnackbar) {
                 }
                 showSnackbar(err?.message || 'Gagal menghubungkan file Excel.', 'error');
             }
-        });
-    }
-
-    if (downloadBtn) {
-        downloadBtn.addEventListener('click', async () => {
-            if (state.entries.length === 0) {
-                return;
-            }
-            try {
-                downloadBtn.disabled = true;
-                await downloadCalculatorExcel(state.entries, state.meta);
-                showSnackbar('File Excel (.xlsx) berumus aktif berhasil diunduh.');
-            } catch (err) {
-                showSnackbar(err.message, 'error');
-            } finally {
-                downloadBtn.disabled = state.entries.length === 0;
-            }
-        });
-    }
-
-    if (downloadFilteredBtn) {
-        downloadFilteredBtn.addEventListener('click', async () => {
-            if (!subjectFilter) {
-                return;
-            }
-            const group = groupEntriesBySubject(state.entries, state.meta).find((g) => g.key === subjectFilter);
-            if (!group) {
-                return;
-            }
-            try {
-                downloadFilteredBtn.disabled = true;
-                await downloadCalculatorExcel(group.entries, {
-                    ...state.meta,
-                    exam_type: group.exam_type,
-                    subject: group.subject,
-                });
-                showSnackbar(`File Excel untuk ${group.exam_type} - ${group.subject} berhasil diunduh.`);
-            } catch (err) {
-                showSnackbar(err.message, 'error');
-            } finally {
-                downloadFilteredBtn.disabled = false;
-            }
-        });
-    }
-
-    if (subjectFilterSelect) {
-        subjectFilterSelect.addEventListener('change', () => {
-            subjectFilter = subjectFilterSelect.value;
-            renderAll();
         });
     }
 
@@ -837,12 +1026,16 @@ export function initCalculatorPage(showSnackbar) {
                 if (first.subject && first.subject !== '-') {
                     state.meta.subject = first.subject;
                 }
+                state.meta.max_score = first.max_score;
                 state.entries = parsed.entries;
                 syncMetaInputsFromState();
                 persistState();
                 resetEntryForm();
                 renderAll();
-                await syncConnectedExcel('imported');
+                await Promise.all([
+                    pushFullSync(true),
+                    syncConnectedExcel('imported'),
+                ]);
                 showSnackbar(`Berhasil memuat ${parsed.entries.length} data siswa dari Excel.`);
             } catch (err) {
                 showSnackbar(err.message, 'error');
@@ -852,15 +1045,12 @@ export function initCalculatorPage(showSnackbar) {
         });
     }
 
-    document.querySelectorAll('[data-filter-chip]').forEach((chip) => {
-        chip.addEventListener('click', () => {
-            filterMode = chip.getAttribute('data-filter-chip') || 'all';
-            document.querySelectorAll('[data-filter-chip]').forEach((c) => {
-                c.setAttribute('aria-pressed', c === chip ? 'true' : 'false');
-            });
+    if (subjectFilterSelect) {
+        subjectFilterSelect.addEventListener('change', () => {
+            subjectFilter = subjectFilterSelect.value;
             renderAll();
         });
-    });
+    }
 
     if (searchInput) {
         searchInput.addEventListener('input', () => {
@@ -878,9 +1068,19 @@ export function initCalculatorPage(showSnackbar) {
             persistState();
             resetEntryForm();
             renderAll();
-            await syncConnectedExcel('cleared');
+            await Promise.all([
+                pushFullSync(true),
+                syncConnectedExcel('cleared'),
+            ]);
             showSnackbar('Daftar nilai dikosongkan.');
         });
+    }
+
+    if (dbRefreshBtn) {
+        dbRefreshBtn.addEventListener('click', () => hydrateFromCloud(true));
+    }
+    if (dbRetryBtn) {
+        dbRetryBtn.addEventListener('click', () => hydrateFromCloud(true));
     }
 
     syncMetaInputsFromState();
@@ -889,6 +1089,7 @@ export function initCalculatorPage(showSnackbar) {
     }
     updateLiveCalculatorPreview();
     renderAll();
+    hydrateFromCloud(false);
 }
 
 function escapeHtml(value) {

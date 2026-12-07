@@ -44,19 +44,16 @@ class ScoreCalculatorTest extends TestCase
         ];
     }
 
-    public function test_calculates_score_from_correct_and_wrong_counts(): void
+    public function test_calculates_score_from_addition_expression(): void
     {
-        // Auto total: 32 benar + 28 salah = 60 soal => floor((32/60)*100) = 53 (Remedial)
-        $res1 = $this->calculator->convertFromCorrectWrong(32, 28);
-        $this->assertSame(60, $res1['total_questions']);
-        $this->assertSame(53, $res1['final_score']);
-        $this->assertSame('Remedial', $res1['status']);
+        $res = $this->calculator->calculateFromScore('10+12+10', 60, ScoreCalculator::MODE_FLOOR);
+        $this->assertSame(32.0, $res['raw_score']);
+        $this->assertSame(60.0, $res['max_score']);
+        $this->assertSame(53, $res['final_score']);
 
-        // Explicit total: 52 benar + 3 salah = 55 soal => floor((52/55)*100) = 94 (Tuntas)
-        $res2 = $this->calculator->convertFromCorrectWrong(52, 3, 55, ScoreCalculator::MODE_FLOOR, 75);
-        $this->assertSame(55, $res2['total_questions']);
-        $this->assertSame(94, $res2['final_score']);
-        $this->assertSame('Tuntas', $res2['status']);
+        $decimalRes = $this->calculator->calculateFromScore('15,5 + 14.5', 55, ScoreCalculator::MODE_FLOOR);
+        $this->assertSame(30.0, $decimalRes['raw_score']);
+        $this->assertSame(54, $decimalRes['final_score']);
     }
 
     public function test_supports_round_ceiling_and_decimal_modes(): void
@@ -66,15 +63,15 @@ class ScoreCalculatorTest extends TestCase
         $this->assertSame(53.33, $this->calculator->convert(32, 60, ScoreCalculator::MODE_DECIMAL));
     }
 
-    public function test_rejects_correct_plus_wrong_exceeding_total_questions(): void
+    public function test_rejects_score_exceeding_max_score(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->calculator->convertFromCorrectWrong(40, 25, 60);
+        $this->calculator->calculateFromScore('40+25', 60);
     }
 
-    public function test_rejects_zero_total_questions(): void
+    public function test_rejects_invalid_expression_syntax(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->calculator->convertFromCorrectWrong(0, 0);
+        $this->calculator->calculateFromScore('10+abc', 60);
     }
 }

@@ -4,6 +4,7 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
+        "build:vercel": "node scripts/prepare-vercel.mjs && vite build --config vite.vercel.config.js",
         "dev": "vite"
     },
     "devDependencies": {
