@@ -18,6 +18,7 @@ class ScoreApiTest extends TestCase
         $this->getJson('/api/scores')
             ->assertOk()
             ->assertJsonPath('storage', 'firebase-rtdb')
+            ->assertJsonPath('meta.max_score', 60)
             ->assertJsonCount(0, 'entries');
 
         $this->postJson('/api/scores', [
@@ -37,17 +38,43 @@ class ScoreApiTest extends TestCase
                 'raw_score' => 32,
                 'max_score' => 60,
             ],
-        ])->assertOk()->assertJsonPath('entry.final_score', 53);
+        ])->assertOk()
+            ->assertJsonPath('entry.final_score', 53)
+            ->assertJsonPath('entry.decimal_score', 53.33);
 
         $this->getJson('/api/scores')
             ->assertOk()
             ->assertJsonCount(1, 'entries')
-            ->assertJsonPath('entries.0.student_name', 'Aulia Rahman');
+            ->assertJsonPath('entries.0.student_name', 'Aulia Rahman')
+            ->assertJsonPath('entries.0.decimal_score', 53.33);
+
+        $this->postJson('/api/scores', [
+            'action' => 'sync',
+            'meta' => [
+                'exam_type' => 'PAS',
+                'subject' => 'IPA',
+                'max_score' => 55,
+                'rounding_mode' => 'FLOOR',
+            ],
+            'entries' => [
+                [
+                    'id' => 'std_sync_1',
+                    'order_no' => 1,
+                    'exam_type' => 'PAS',
+                    'subject' => 'IPA',
+                    'student_name' => 'Budi Santoso',
+                    'raw_score' => 29,
+                    'max_score' => 55,
+                ],
+            ],
+        ])->assertOk()
+            ->assertJsonPath('entries.0.final_score', 52)
+            ->assertJsonPath('entries.0.decimal_score', 52.73);
 
         $this->postJson('/api/scores', [
             'action' => 'delete',
-            'id' => 'std_1',
-        ])->assertOk()->assertJsonPath('deleted', 'std_1');
+            'id' => 'std_sync_1',
+        ])->assertOk()->assertJsonPath('deleted', 'std_sync_1');
 
         $this->getJson('/api/scores')
             ->assertOk()

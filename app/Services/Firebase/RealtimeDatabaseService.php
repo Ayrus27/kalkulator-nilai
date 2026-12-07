@@ -16,7 +16,7 @@ class RealtimeDatabaseService
         'meta' => [
             'exam_type' => 'PTS',
             'subject' => '',
-            'max_score' => 100,
+            'max_score' => 60,
             'rounding_mode' => 'FLOOR',
             'class_name' => '',
         ],
@@ -32,7 +32,7 @@ class RealtimeDatabaseService
             'meta' => [
                 'exam_type' => 'PTS',
                 'subject' => '',
-                'max_score' => 100,
+                'max_score' => 60,
                 'rounding_mode' => 'FLOOR',
                 'class_name' => '',
             ],
@@ -195,6 +195,9 @@ class RealtimeDatabaseService
                 continue;
             }
             $item['id'] = (string) ($item['id'] ?? $key);
+            if (! isset($item['decimal_score']) && ((float) ($item['max_score'] ?? 0)) > 0) {
+                $item['decimal_score'] = round((((float) ($item['raw_score'] ?? 0)) / (float) $item['max_score']) * 100, 2);
+            }
             $entries[] = $item;
         }
 
@@ -224,9 +227,9 @@ class RealtimeDatabaseService
     private function normalizeMeta(array $meta): array
     {
         $examType = strtoupper((string) ($meta['exam_type'] ?? 'PTS')) === 'PAS' ? 'PAS' : 'PTS';
-        $maxScore = (float) ($meta['max_score'] ?? 100);
+        $maxScore = (float) ($meta['max_score'] ?? 60);
         if ($maxScore <= 0) {
-            $maxScore = 100;
+            $maxScore = 60;
         }
 
         return [

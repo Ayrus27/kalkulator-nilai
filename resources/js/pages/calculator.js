@@ -6,7 +6,9 @@ import {
     writeWorkbookToHandle,
 } from '../lib/excelService.js';
 import {
+    buildConversionTable,
     calculateFromScore,
+    computeDecimalScore,
     computeStatistics,
     formulaPreviewText,
 } from '../lib/scoreCalculator.js';
@@ -27,10 +29,12 @@ export function initCalculatorPage(showSnackbar) {
     let linkedGroupKey = '';
     let subjectFilter = '';
     let searchQuery = '';
+    let activeRefMax = Number(state.meta.max_score) === 55 ? 55 : 60;
     let metaDebounceTimer = null;
 
     const subjectInput = document.getElementById('calc-subject');
     const maxScoreInput = document.getElementById('calc-max-score');
+    const activeMaxBadgeEl = document.getElementById('active-max-score-badge');
     const roundingSelect = document.getElementById('calc-rounding');
     const classNameInput = document.getElementById('calc-class-name');
 
@@ -45,8 +49,14 @@ export function initCalculatorPage(showSnackbar) {
 
     const previewBadgeEl = document.getElementById('preview-exam-badge');
     const previewScoreEl = document.getElementById('preview-score');
+    const previewDecimalEl = document.getElementById('preview-decimal');
     const previewRatioEl = document.getElementById('preview-ratio');
     const previewFormulaEl = document.getElementById('preview-formula');
+
+    const refTab60 = document.getElementById('ref-tab-60');
+    const refTab55 = document.getElementById('ref-tab-55');
+    const conversionFormulaEl = document.getElementById('conversion-ref-formula');
+    const conversionRefTbody = document.getElementById('conversion-ref-tbody');
 
     const dbSyncBadgeEl = document.getElementById('db-sync-badge');
     const dbRefreshBtn = document.getElementById('db-refresh-btn');
@@ -227,6 +237,16 @@ export function initCalculatorPage(showSnackbar) {
                 return;
             }
 
+            const normalizedRemoteEntries = remoteEntries.map((item) => {
+                const maxVal = Number(item.max_score || 0);
+                const rawVal = Number(item.raw_score || 0);
+                const decVal = item.decimal_score !== undefined && Number.isFinite(Number(item.decimal_score))
+                    ? Number(item.decimal_score)
+                    : (maxVal > 0 ? computeDecimalScore(rawVal, maxVal) : 0);
+
+                return { ...item, decimal_score: decVal };
+            });
+
             state = {
                 meta: {
                     exam_type: remoteMeta.exam_type === 'PAS' ? 'PAS' : 'PTS',
@@ -235,7 +255,7 @@ export function initCalculatorPage(showSnackbar) {
                     rounding_mode: String(remoteMeta.rounding_mode || state.meta.rounding_mode || 'FLOOR').toUpperCase(),
                     class_name: String(remoteMeta.class_name ?? state.meta.class_name ?? ''),
                 },
-                entries: remoteEntries,
+                entries: normalizedRemoteEntries,
             };
 
             persistState();
@@ -264,7 +284,7 @@ export function initCalculatorPage(showSnackbar) {
             meta: {
                 exam_type: 'PTS',
                 subject: '',
-                max_score: 100,
+                max_score: 60,
                 rounding_mode: 'FLOOR',
                 class_name: '',
             },
@@ -292,7 +312,7 @@ export function initCalculatorPage(showSnackbar) {
                 subject: String(rawMeta.subject || ''),
                 max_score: Number(rawMeta.max_score || rawMeta.total_questions) > 0
                     ? Number(rawMeta.max_score || rawMeta.total_questions)
-                    : 100,
+                    : 60,
                 rounding_mode: String(rawMeta.rounding_mode || 'FLOOR').toUpperCase(),
                 class_name: String(rawMeta.class_name || ''),
             };
@@ -320,6 +340,7 @@ export function initCalculatorPage(showSnackbar) {
                             raw_score: calc.raw_score,
                             max_score: calc.max_score,
                             final_score: calc.final_score,
+                            decimal_score: calc.decimal_score,
                         };
                     })
                     .filter(Boolean)
@@ -408,6 +429,19 @@ export function initCalculatorPage(showSnackbar) {
         return maxOrder + 1;
     }
 
+    function updateMaxScoreBadge(maxVal) {
+        if (!activeMaxBadgeEl) {
+            return;
+        }
+        const num = Number(maxVal);
+        if (!Number.isFinite(num) || num <= 0) {
+            activeMaxBadgeEl.textContent = 'Aktif: -';
+
+            return;
+        }
+        activeMaxBadgeEl.textContent = (num === 60 || num === 55) ? `Aktif: ${num}` : `Kustom: ${num}`;
+    }
+
     function syncMetaInputsFromState() {
         document.querySelectorAll('[data-exam-type]').forEach((btn) => {
             const active = btn.getAttribute('data-exam-type') === state.meta.exam_type;
@@ -419,19 +453,25 @@ export function initCalculatorPage(showSnackbar) {
         if (subjectInput) {
             subjectInput.value = state.meta.subject || '';
         }
+        const activeMax = Number(state.meta.max_score ?? 60);
         if (maxScoreInput) {
-            maxScoreInput.value = String(state.meta.max_score ?? 100);
+            maxScoreInput.value = String(activeMax);
         }
+        updateMaxScoreBadge(activeMax);
         document.querySelectorAll('[data-max-preset]').forEach((chip) => {
-            const active = Number(chip.getAttribute('data-max-preset')) === Number(state.meta.max_score);
+            const active = Number(chip.getAttribute('data-max-preset')) === activeMax;
             chip.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
+        if (activeMax === 55 || activeMax === 60) {
+            activeRefMax = activeMax;
+        }
         if (roundingSelect) {
             roundingSelect.value = state.meta.rounding_mode || 'FLOOR';
         }
         if (classNameInput) {
             classNameInput.value = state.meta.class_name || '';
         }
+        renderConversionReferenceTable();
     }
 
     function updateLiveCalculatorPreview() {
@@ -443,18 +483,21 @@ export function initCalculatorPage(showSnackbar) {
             previewBadgeEl.textContent = state.meta.exam_type || 'PTS';
         }
         if (previewFormulaEl) {
-            previewFormulaEl.textContent = `Rumus aktif: ${formulaPreviewText(mode, 'Jumlah Skor', 'Skor Maks')}`;
+            previewFormulaEl.textContent = `Rumus aktif: ${formulaPreviewText(mode, 'Skor Mentah', 'Skor Maks')}`;
         }
 
         if (String(rawVal).trim() === '') {
             if (previewScoreEl) {
                 previewScoreEl.textContent = '-';
             }
+            if (previewDecimalEl) {
+                previewDecimalEl.textContent = 'Desimal asli: -';
+            }
             if (previewRatioEl) {
                 previewRatioEl.textContent = maxVal ? `- / ${maxVal}` : '-';
             }
             if (rawHintEl) {
-                rawHintEl.textContent = 'Isi angka langsung atau gunakan tanda + untuk menjumlahkan skor bagian.';
+                rawHintEl.textContent = 'Isi skor mentah langsung atau gunakan tanda + untuk menjumlahkan skor bagian.';
                 rawHintEl.className = 'text-xs text-on-surface-variant mt-1.5 tabular-nums';
             }
 
@@ -471,6 +514,9 @@ export function initCalculatorPage(showSnackbar) {
             if (previewScoreEl) {
                 previewScoreEl.textContent = '-';
             }
+            if (previewDecimalEl) {
+                previewDecimalEl.textContent = 'Desimal asli: -';
+            }
             if (previewRatioEl) {
                 previewRatioEl.textContent = maxVal ? `- / ${maxVal}` : '-';
             }
@@ -485,6 +531,9 @@ export function initCalculatorPage(showSnackbar) {
         if (previewScoreEl) {
             previewScoreEl.textContent = String(result.final_score);
         }
+        if (previewDecimalEl) {
+            previewDecimalEl.textContent = `Desimal asli: ${result.decimal_score.toFixed(2)}`;
+        }
         if (previewRatioEl) {
             previewRatioEl.textContent = `${result.raw_score} / ${result.max_score}`;
         }
@@ -494,9 +543,57 @@ export function initCalculatorPage(showSnackbar) {
         if (rawHintEl) {
             rawHintEl.textContent = result.isExpression
                 ? `Hasil penjumlahan: ${result.terms.join(' + ')} = ${result.raw_score} (dari maksimal ${result.max_score})`
-                : `Skor tercatat: ${result.raw_score} dari maksimal ${result.max_score}`;
+                : `Skor mentah: ${result.raw_score} dari maksimal ${result.max_score}`;
             rawHintEl.className = 'text-xs text-primary font-semibold mt-1.5 tabular-nums';
         }
+    }
+
+    function renderConversionReferenceTable() {
+        if (refTab60) {
+            refTab60.setAttribute('aria-pressed', activeRefMax === 60 ? 'true' : 'false');
+        }
+        if (refTab55) {
+            refTab55.setAttribute('aria-pressed', activeRefMax === 55 ? 'true' : 'false');
+        }
+        if (conversionFormulaEl) {
+            conversionFormulaEl.textContent = `Skala ${activeRefMax} | Rumus: ${formulaPreviewText(state.meta.rounding_mode, 'Skor Mentah', String(activeRefMax))}`;
+        }
+        if (!conversionRefTbody) {
+            return;
+        }
+
+        const rows = buildConversionTable(activeRefMax, state.meta.rounding_mode);
+        conversionRefTbody.innerHTML = rows.map((item) => `
+            <tr class="border-b border-outline-variant hover:bg-surface-low transition-colors">
+                <td class="px-3 py-2 text-right tabular-nums font-medium text-on-surface">${item.raw_score}</td>
+                <td class="px-3 py-2 text-right tabular-nums text-on-surface-variant">${item.max_score}</td>
+                <td class="px-3 py-2 text-right tabular-nums text-on-surface-variant">${item.decimal_score.toFixed(2)}</td>
+                <td class="px-3 py-2 text-right tabular-nums font-bold text-primary">${item.final_score}</td>
+                <td class="px-3 py-2 text-right">
+                    <button type="button" data-pick-raw-score="${item.raw_score}" class="m3-btn m3-btn-text text-xs min-h-[44px]">
+                        Gunakan
+                    </button>
+                </td>
+            </tr>
+        `).join('');
+
+        conversionRefTbody.querySelectorAll('[data-pick-raw-score]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const rawPicked = Number(btn.getAttribute('data-pick-raw-score'));
+                if (Number(state.meta.max_score) !== activeRefMax) {
+                    state.meta.max_score = activeRefMax;
+                    syncMetaInputsFromState();
+                    persistState();
+                    scheduleMetaSync();
+                }
+                if (rawScoreInput) {
+                    rawScoreInput.value = String(rawPicked);
+                    rawScoreInput.focus();
+                }
+                updateLiveCalculatorPreview();
+                showSnackbar(`Skor mentah ${rawPicked}/${activeRefMax} diisi ke kalkulator.`);
+            });
+        });
     }
 
     function recalculateStoredEntries() {
@@ -515,6 +612,7 @@ export function initCalculatorPage(showSnackbar) {
             return {
                 ...entry,
                 final_score: recalc.final_score,
+                decimal_score: recalc.decimal_score,
             };
         });
     }
@@ -666,44 +764,62 @@ export function initCalculatorPage(showSnackbar) {
         }
 
         if (tbodyEl) {
-            tbodyEl.innerHTML = visible.map((entry) => `
-                <tr class="border-b border-outline-variant hover:bg-surface-low transition-colors">
-                    <td class="px-3 py-2.5 text-center tabular-nums text-sm text-on-surface-variant">${entry.order_no}</td>
-                    <td class="px-3 py-2.5"><span class="m3-badge m3-badge-neutral">${escapeHtml(entry.exam_type)}</span></td>
-                    <td class="px-3 py-2.5 text-sm text-on-surface-variant">${escapeHtml(entry.subject || '-')}</td>
-                    <td class="px-3 py-2.5 font-semibold text-on-surface">${escapeHtml(entry.student_name)}</td>
-                    <td class="px-3 py-2.5 text-right tabular-nums text-sm">${entry.raw_score}</td>
-                    <td class="px-3 py-2.5 text-right tabular-nums text-sm text-on-surface-variant">${entry.max_score}</td>
-                    <td class="px-3 py-2.5 text-right tabular-nums text-base font-bold text-primary">${entry.final_score}</td>
-                    <td class="px-3 py-2.5 text-right whitespace-nowrap">
-                        <button type="button" data-edit-entry="${entry.id}" class="m3-btn m3-btn-text text-xs">Edit</button>
-                        <button type="button" data-delete-entry="${entry.id}" class="m3-btn m3-btn-text text-xs text-error">Hapus</button>
-                    </td>
-                </tr>
-            `).join('');
+            tbodyEl.innerHTML = visible.map((entry) => {
+                const dec = entry.decimal_score !== undefined && Number.isFinite(Number(entry.decimal_score))
+                    ? Number(entry.decimal_score)
+                    : computeDecimalScore(entry.raw_score, entry.max_score);
+
+                return `
+                    <tr class="border-b border-outline-variant hover:bg-surface-low transition-colors">
+                        <td class="px-3 py-2.5 text-center tabular-nums text-sm text-on-surface-variant">${entry.order_no}</td>
+                        <td class="px-3 py-2.5"><span class="m3-badge m3-badge-neutral">${escapeHtml(entry.exam_type)}</span></td>
+                        <td class="px-3 py-2.5 text-sm text-on-surface-variant">${escapeHtml(entry.subject || '-')}</td>
+                        <td class="px-3 py-2.5 font-semibold text-on-surface">${escapeHtml(entry.student_name)}</td>
+                        <td class="px-3 py-2.5 text-right tabular-nums text-sm">${entry.raw_score}</td>
+                        <td class="px-3 py-2.5 text-right tabular-nums text-sm text-on-surface-variant">${entry.max_score}</td>
+                        <td class="px-3 py-2.5 text-right tabular-nums">
+                            <span class="text-base font-bold text-primary block">${entry.final_score}</span>
+                            ${dec !== null ? `<span class="text-[11px] text-on-surface-variant block">Desimal: ${dec.toFixed(2)}</span>` : ''}
+                        </td>
+                        <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                            <button type="button" data-edit-entry="${entry.id}" class="m3-btn m3-btn-text text-xs">Edit</button>
+                            <button type="button" data-delete-entry="${entry.id}" class="m3-btn m3-btn-text text-xs text-error">Hapus</button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
         }
 
         if (mobileListEl) {
-            mobileListEl.innerHTML = visible.map((entry) => `
-                <div class="py-4 border-b border-outline-variant space-y-2.5">
-                    <div class="flex items-start justify-between gap-2">
-                        <div>
-                            <p class="text-xs text-on-surface-variant tabular-nums">
-                                No. ${entry.order_no} / ${escapeHtml(entry.exam_type)} / ${escapeHtml(entry.subject || '-')}
-                            </p>
-                            <p class="font-semibold text-base text-on-surface">${escapeHtml(entry.student_name)}</p>
+            mobileListEl.innerHTML = visible.map((entry) => {
+                const dec = entry.decimal_score !== undefined && Number.isFinite(Number(entry.decimal_score))
+                    ? Number(entry.decimal_score)
+                    : computeDecimalScore(entry.raw_score, entry.max_score);
+
+                return `
+                    <div class="py-4 border-b border-outline-variant space-y-2.5">
+                        <div class="flex items-start justify-between gap-2">
+                            <div>
+                                <p class="text-xs text-on-surface-variant tabular-nums">
+                                    No. ${entry.order_no} / ${escapeHtml(entry.exam_type)} / ${escapeHtml(entry.subject || '-')}
+                                </p>
+                                <p class="font-semibold text-base text-on-surface">${escapeHtml(entry.student_name)}</p>
+                            </div>
+                            <div class="text-right">
+                                <span class="font-serif text-2xl font-bold tabular-nums text-primary block">${entry.final_score}</span>
+                                ${dec !== null ? `<span class="text-xs text-on-surface-variant tabular-nums">Desimal ${dec.toFixed(2)}</span>` : ''}
+                            </div>
                         </div>
-                        <span class="font-serif text-2xl font-bold tabular-nums text-primary">${entry.final_score}</span>
-                    </div>
-                    <div class="flex items-center justify-between gap-2 text-sm tabular-nums text-on-surface-variant">
-                        <span>Skor: <strong class="text-on-surface">${entry.raw_score}</strong> / ${entry.max_score}</span>
-                        <div class="flex gap-1">
-                            <button type="button" data-edit-entry="${entry.id}" class="m3-btn m3-btn-outlined text-xs">Edit</button>
-                            <button type="button" data-delete-entry="${entry.id}" class="m3-btn m3-btn-text text-xs text-error">Hapus</button>
+                        <div class="flex items-center justify-between gap-2 text-sm tabular-nums text-on-surface-variant">
+                            <span>Skor: <strong class="text-on-surface">${entry.raw_score}</strong> / ${entry.max_score}</span>
+                            <div class="flex gap-1">
+                                <button type="button" data-edit-entry="${entry.id}" class="m3-btn m3-btn-outlined text-xs">Edit</button>
+                                <button type="button" data-delete-entry="${entry.id}" class="m3-btn m3-btn-text text-xs text-error">Hapus</button>
+                            </div>
                         </div>
                     </div>
-                </div>
-            `).join('');
+                `;
+            }).join('');
         }
 
         document.querySelectorAll('[data-edit-entry]').forEach((btn) => {
@@ -820,7 +936,7 @@ export function initCalculatorPage(showSnackbar) {
 
     document.querySelectorAll('[data-max-preset]').forEach((chip) => {
         chip.addEventListener('click', () => {
-            const val = Number(chip.getAttribute('data-max-preset') || 100);
+            const val = Number(chip.getAttribute('data-max-preset') || 60);
             state.meta.max_score = val;
             if (maxScoreInput) {
                 maxScoreInput.value = String(val);
@@ -838,6 +954,7 @@ export function initCalculatorPage(showSnackbar) {
             if (Number.isFinite(num) && num > 0) {
                 state.meta.max_score = num;
             }
+            updateMaxScoreBadge(num);
             document.querySelectorAll('[data-max-preset]').forEach((chip) => {
                 const active = Number(chip.getAttribute('data-max-preset')) === Number(maxScoreInput.value);
                 chip.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -848,12 +965,26 @@ export function initCalculatorPage(showSnackbar) {
         });
     }
 
+    if (refTab60) {
+        refTab60.addEventListener('click', () => {
+            activeRefMax = 60;
+            renderConversionReferenceTable();
+        });
+    }
+    if (refTab55) {
+        refTab55.addEventListener('click', () => {
+            activeRefMax = 55;
+            renderConversionReferenceTable();
+        });
+    }
+
     if (roundingSelect) {
         roundingSelect.addEventListener('change', async () => {
             state.meta.rounding_mode = roundingSelect.value;
             recalculateStoredEntries();
             persistState();
             updateLiveCalculatorPreview();
+            renderConversionReferenceTable();
             renderAll();
             await Promise.all([
                 pushFullSync(true),
@@ -927,6 +1058,7 @@ export function initCalculatorPage(showSnackbar) {
             raw_score: calc.raw_score,
             max_score: calc.max_score,
             final_score: calc.final_score,
+            decimal_score: calc.decimal_score,
             updated_at: new Date().toISOString(),
         };
 

@@ -88,6 +88,12 @@ async function getAccessToken(creds) {
     return cachedToken;
 }
 
+function computeDecimalScore(rawScore, maxScore) {
+    const scaled = Number((((Number(rawScore) / Number(maxScore)) * 100).toPrecision(12)));
+
+    return Math.round(scaled * 100) / 100;
+}
+
 function convertScore(rawScore, maxScore, roundingMode = 'FLOOR') {
     const raw = Number(rawScore);
     const max = Number(maxScore);
@@ -121,7 +127,7 @@ function normalizeMeta(input = {}) {
     const examType = String(input.exam_type || 'PTS').toUpperCase() === 'PAS' ? 'PAS' : 'PTS';
     const rawRounding = String(input.rounding_mode || 'FLOOR').toUpperCase();
     const roundingMode = ROUNDING_MODES.has(rawRounding) ? rawRounding : 'FLOOR';
-    const maxScore = Number(input.max_score ?? 100);
+    const maxScore = Number(input.max_score ?? 60);
     if (!Number.isFinite(maxScore) || maxScore <= 0) {
         throw new Error('Skor maksimal harus lebih besar dari 0.');
     }
@@ -144,7 +150,12 @@ function normalizeState(raw = {}) {
         if (!item || typeof item !== 'object') {
             continue;
         }
-        entries.push({ ...item, id: String(item.id || key) });
+        const maxVal = Number(item.max_score || 0);
+        const rawVal = Number(item.raw_score || 0);
+        const decimalScore = item.decimal_score !== undefined && Number.isFinite(Number(item.decimal_score))
+            ? Number(item.decimal_score)
+            : (maxVal > 0 ? computeDecimalScore(rawVal, maxVal) : 0);
+        entries.push({ ...item, id: String(item.id || key), decimal_score: decimalScore });
     }
 
     entries.sort((a, b) => {
@@ -247,6 +258,7 @@ export default async function handler(req, res) {
                 const meta = body.meta ? normalizeMeta(body.meta) : null;
                 const roundingMode = meta ? meta.rounding_mode : 'FLOOR';
                 const finalScore = convertScore(rawEntry.raw_score, rawEntry.max_score, roundingMode);
+                const decimalScore = computeDecimalScore(rawEntry.raw_score, rawEntry.max_score);
 
                 const entry = {
                     id: String(rawEntry.id),
@@ -257,6 +269,7 @@ export default async function handler(req, res) {
                     raw_score: Number(rawEntry.raw_score),
                     max_score: Number(rawEntry.max_score),
                     final_score: finalScore,
+                    decimal_score: decimalScore,
                     updated_at: new Date().toISOString(),
                 };
 
@@ -300,6 +313,7 @@ export default async function handler(req, res) {
                     const maxScore = Number(item.max_score ?? meta.max_score);
                     const rawScore = Number(item.raw_score ?? 0);
                     const finalScore = convertScore(rawScore, maxScore, meta.rounding_mode);
+                    const decimalScore = computeDecimalScore(rawScore, maxScore);
 
                     entryMap[id] = {
                         id,
@@ -310,6 +324,7 @@ export default async function handler(req, res) {
                         raw_score: rawScore,
                         max_score: maxScore,
                         final_score: finalScore,
+                        decimal_score: decimalScore,
                         updated_at: item.updated_at || new Date().toISOString(),
                     };
                 }

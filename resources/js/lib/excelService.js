@@ -1,5 +1,10 @@
 import ExcelJSBundle from 'exceljs/dist/exceljs.min.js';
-import { calculateFromScore, computeStatistics } from './scoreCalculator.js';
+import {
+    calculateFromScore,
+    computeDecimalScore,
+    computeStatistics,
+    formulaPreviewText,
+} from './scoreCalculator.js';
 
 function getExcelJS() {
     if (ExcelJSBundle && ExcelJSBundle.Workbook) {
@@ -119,7 +124,7 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
     const roundingMode = String(meta.rounding_mode || 'FLOOR').toUpperCase();
     const today = new Date().toISOString().slice(0, 10);
 
-    sheet.mergeCells('A1:G1');
+    sheet.mergeCells('A1:H1');
     sheet.getCell('A1').value = `REKAP NILAI ${examType} - ${subject}`;
     sheet.getCell('A1').font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF1E5C4E' } };
 
@@ -134,8 +139,13 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
     sheet.getCell('B3').value = roundingMode;
     sheet.getCell('C3').value = 'Kelas';
     sheet.getCell('D3').value = className;
+    sheet.getCell('E3').value = 'Rumus';
+    sheet.mergeCells('F3:H3');
+    sheet.getCell('F3').value = formulaPreviewText(roundingMode, 'Skor Mentah', 'Skor Maks');
+    sheet.getCell('F3').font = { name: 'Calibri', size: 10, color: { argb: 'FF4D534B' } };
+    sheet.getCell('F3').alignment = { vertical: 'middle', horizontal: 'left' };
 
-    for (const ref of ['A2', 'C2', 'E2', 'A3', 'C3']) {
+    for (const ref of ['A2', 'C2', 'E2', 'A3', 'C3', 'E3']) {
         sheet.getCell(ref).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF4D534B' } };
     }
 
@@ -144,9 +154,10 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
         'Jenis Nilai',
         'Mata Pelajaran',
         'Nama Siswa',
-        'Jumlah Skor',
+        'Skor Mentah',
         'Skor Maksimal',
         'Nilai Akhir',
+        'Nilai Desimal Asli',
     ];
     const headerRow = sheet.getRow(5);
     headers.forEach((title, idx) => {
@@ -162,16 +173,25 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
     sorted.forEach((entry, idx) => {
         const r = firstDataRow + idx;
         const row = sheet.getRow(r);
+        const rawScore = Number(entry.raw_score);
+        const maxScore = Number(entry.max_score);
+        const decScore = entry.decimal_score !== undefined && Number.isFinite(Number(entry.decimal_score))
+            ? Number(entry.decimal_score)
+            : (maxScore > 0 ? computeDecimalScore(rawScore, maxScore) : 0);
 
         row.getCell(1).value = Number(entry.order_no);
         row.getCell(2).value = examType;
         row.getCell(3).value = subject;
         row.getCell(4).value = entry.student_name;
-        row.getCell(5).value = Number(entry.raw_score);
-        row.getCell(6).value = Number(entry.max_score);
+        row.getCell(5).value = rawScore;
+        row.getCell(6).value = maxScore;
         row.getCell(7).value = {
             formula: excelScoreFormula(r, roundingMode),
             result: Number(entry.final_score),
+        };
+        row.getCell(8).value = {
+            formula: `IF(F${r}=0,"",(E${r}/F${r})*100)`,
+            result: decScore,
         };
 
         applyCellBorder(row.getCell(1), 'center');
@@ -181,9 +201,12 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
         applyCellBorder(row.getCell(5), 'right');
         applyCellBorder(row.getCell(6), 'right');
         applyCellBorder(row.getCell(7), 'right');
+        applyCellBorder(row.getCell(8), 'right');
 
         row.getCell(7).numFmt = roundingMode === 'DECIMAL' ? '0.00' : '0';
         row.getCell(7).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF1C1F1B' } };
+        row.getCell(8).numFmt = '0.00';
+        row.getCell(8).font = { name: 'Calibri', size: 11, color: { argb: 'FF4D534B' } };
         row.height = 21;
     });
 
@@ -241,6 +264,7 @@ function writeSubjectWorksheet(workbook, group, meta, usedNames) {
         { width: 14 },
         { width: 15 },
         { width: 14 },
+        { width: 18 },
     ];
 }
 
@@ -358,6 +382,7 @@ export async function parseCalculatorExcel(file, defaults = {}) {
                 raw_score: calc.raw_score,
                 max_score: calc.max_score,
                 final_score: calc.final_score,
+                decimal_score: calc.decimal_score,
             });
         });
     });

@@ -1,17 +1,29 @@
 export const ROUNDING_MODES = ['FLOOR', 'ROUND', 'CEILING', 'DECIMAL'];
 
-export function formulaPreviewText(mode, scoreLabel = 'Jumlah Skor', maxLabel = 'Skor Maks') {
+export function formulaPreviewText(mode, scoreLabel = 'Skor Mentah', maxLabel = 'Skor Maks') {
     switch (String(mode || 'FLOOR').toUpperCase()) {
         case 'ROUND':
             return `ROUND((${scoreLabel} / ${maxLabel}) * 100, 0)`;
         case 'CEILING':
-            return `CEILING((${scoreLabel} / ${maxLabel}) * 100, 1)`;
+            return `ROUNDUP((${scoreLabel} / ${maxLabel}) * 100, 0)`;
         case 'DECIMAL':
             return `ROUND((${scoreLabel} / ${maxLabel}) * 100, 2)`;
         case 'FLOOR':
         default:
-            return `FLOOR((${scoreLabel} / ${maxLabel}) * 100)`;
+            return `ROUNDDOWN((${scoreLabel} / ${maxLabel}) * 100, 0)`;
     }
+}
+
+export function computeDecimalScore(rawScore, maxScore) {
+    const raw = Number(rawScore);
+    const max = Number(maxScore);
+    if (!Number.isFinite(raw) || !Number.isFinite(max) || max <= 0 || raw < 0 || raw > max) {
+        return null;
+    }
+
+    const scaled = Number((((raw / max) * 100).toPrecision(12)));
+
+    return Math.round(scaled * 100) / 100;
 }
 
 export function parseScoreExpression(input) {
@@ -129,6 +141,7 @@ export function calculateFromScore({
     }
 
     const finalScore = convertScore(parsedScore.value, parsedMax, roundingMode);
+    const decimalScore = computeDecimalScore(parsedScore.value, parsedMax);
 
     return {
         valid: true,
@@ -136,10 +149,42 @@ export function calculateFromScore({
         raw_score: parsedScore.value,
         max_score: parsedMax,
         final_score: finalScore,
+        decimal_score: decimalScore,
         terms: parsedScore.terms,
         isExpression: parsedScore.isExpression,
         error: null,
     };
+}
+
+export function buildConversionTable(maxScore, roundingMode = 'FLOOR') {
+    const max = Number(maxScore);
+    if (!Number.isFinite(max) || max <= 0) {
+        return [];
+    }
+
+    const intMax = Math.floor(max);
+    const step = max > 200 ? Math.max(1, Math.ceil(max / 100)) : 1;
+    const rows = [];
+
+    for (let raw = 0; raw <= intMax; raw += step) {
+        rows.push({
+            raw_score: raw,
+            max_score: max,
+            final_score: convertScore(raw, max, roundingMode),
+            decimal_score: computeDecimalScore(raw, max),
+        });
+    }
+
+    if (rows.length === 0 || rows[rows.length - 1].raw_score !== max) {
+        rows.push({
+            raw_score: max,
+            max_score: max,
+            final_score: convertScore(max, max, roundingMode),
+            decimal_score: computeDecimalScore(max, max),
+        });
+    }
+
+    return rows;
 }
 
 export function computeStatistics(entries) {

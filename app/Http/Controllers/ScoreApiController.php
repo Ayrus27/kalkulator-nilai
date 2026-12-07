@@ -79,6 +79,7 @@ class ScoreApiController extends Controller
                     'raw_score' => $calc['raw_score'],
                     'max_score' => $calc['max_score'],
                     'final_score' => $calc['final_score'],
+                    'decimal_score' => $calc['decimal_score'],
                     'updated_at' => now()->toIso8601String(),
                 ];
 
@@ -130,6 +131,7 @@ class ScoreApiController extends Controller
                         'raw_score' => $calc['raw_score'],
                         'max_score' => $calc['max_score'],
                         'final_score' => $calc['final_score'],
+                        'decimal_score' => $calc['decimal_score'],
                         'updated_at' => (string) ($item['updated_at'] ?? now()->toIso8601String()),
                     ];
                 }
@@ -168,7 +170,7 @@ class ScoreApiController extends Controller
             $roundingMode = ScoreCalculator::MODE_FLOOR;
         }
 
-        $maxScore = (float) ($data['max_score'] ?? 100);
+        $maxScore = (float) ($data['max_score'] ?? 60);
         if ($maxScore <= 0) {
             throw new InvalidArgumentException('Skor maksimal harus lebih besar dari 0.');
         }

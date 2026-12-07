@@ -76,9 +76,20 @@ class ScoreCalculator
     }
 
     /**
+     * Convert a raw score to an unrounded 2-decimal score on a 0-100 scale.
+     */
+    public function convertDecimal(float $rawScore, float $maxScore): float
+    {
+        $this->validateRawScore($rawScore, $maxScore);
+        $scaled = round(($rawScore / $maxScore) * 100, 10);
+
+        return round($scaled, 2);
+    }
+
+    /**
      * Calculate final score from a numeric score or addition expression against max score.
      *
-     * @return array{raw_score: float, max_score: float, final_score: float|int}
+     * @return array{raw_score: float, max_score: float, final_score: float|int, decimal_score: float}
      */
     public function calculateFromScore(
         float|int|string $rawScoreInput,
@@ -90,11 +101,13 @@ class ScoreCalculator
             : (float) $rawScoreInput;
 
         $finalScore = $this->convert($rawScore, $maxScore, $roundingMode);
+        $decimalScore = $this->convertDecimal($rawScore, $maxScore);
 
         return [
             'raw_score' => $rawScore,
             'max_score' => $maxScore,
             'final_score' => $finalScore,
+            'decimal_score' => $decimalScore,
         ];
     }
 

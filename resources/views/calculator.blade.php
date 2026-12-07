@@ -70,7 +70,7 @@
                         Kalkulator Nilai PTS &amp; PAS
                     </h1>
                     <p class="text-sm sm:text-base text-on-surface-variant">
-                        Pilih jenis ujian, tulis mata pelajaran dan skor maksimal, masukkan jumlah skor (atau penjumlahan seperti 10+12+10), lalu unduh Excel per mata pelajaran.
+                        Pilih jenis ujian, tulis mata pelajaran dan skor maksimal (60 atau 55), masukkan skor mentah (atau penjumlahan seperti 10+12+10), lalu unduh Excel per mata pelajaran.
                     </p>
                 </div>
 
@@ -99,38 +99,41 @@
 
                     <div class="space-y-2 pt-2 border-t border-outline-variant">
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                            <label for="calc-max-score" class="text-xs font-semibold uppercase tracking-wide text-on-surface-variant">
+                            <p id="max-score-preset-label" class="text-xs font-semibold uppercase tracking-wide text-on-surface-variant">
                                 Skor Maksimal
-                            </label>
-                            <div class="flex flex-wrap gap-1.5" role="group" aria-label="Preset skor maksimal">
-                                <button type="button" data-max-preset="40" aria-pressed="false" class="m3-chip min-h-[36px] text-xs px-3 tabular-nums">40</button>
-                                <button type="button" data-max-preset="55" aria-pressed="false" class="m3-chip min-h-[36px] text-xs px-3 tabular-nums">55</button>
-                                <button type="button" data-max-preset="60" aria-pressed="false" class="m3-chip min-h-[36px] text-xs px-3 tabular-nums">60</button>
-                                <button type="button" data-max-preset="100" aria-pressed="true" class="m3-chip min-h-[36px] text-xs px-3 tabular-nums">100</button>
-                            </div>
+                            </p>
+                            <span id="active-max-score-badge" class="text-xs font-semibold text-primary tabular-nums">
+                                Aktif: 60
+                            </span>
                         </div>
-                        <input id="calc-max-score"
-                               type="number"
-                               min="1"
-                               step="any"
-                               value="100"
-                               required
-                               inputmode="decimal"
-                               placeholder="Contoh: 60"
-                               class="m3-input tabular-nums">
+                        <div role="group" aria-labelledby="max-score-preset-label" class="m3-segmented w-full">
+                            <button type="button" data-max-preset="60" aria-pressed="true" class="m3-segmented-btn min-h-[44px] tabular-nums">Skor Maks 60</button>
+                            <button type="button" data-max-preset="55" aria-pressed="false" class="m3-segmented-btn min-h-[44px] tabular-nums">Skor Maks 55</button>
+                        </div>
                     </div>
 
                     <details class="pt-1">
-                        <summary class="text-xs font-semibold text-primary hover:underline select-none py-1">
-                            Opsi Lanjutan (Mode Pembulatan &amp; Nama Kelas)
+                        <summary class="text-xs font-semibold text-primary hover:underline select-none py-2">
+                            Opsi Lanjutan (Skor Maksimal Kustom, Pembulatan &amp; Nama Kelas)
                         </summary>
-                        <div class="grid sm:grid-cols-2 gap-3 pt-3">
+                        <div class="grid sm:grid-cols-3 gap-3 pt-3">
+                            <div>
+                                <label for="calc-max-score" class="block text-xs font-semibold text-on-surface-variant mb-1">Skor Maks Kustom</label>
+                                <input id="calc-max-score"
+                                       type="number"
+                                       min="1"
+                                       step="any"
+                                       value="60"
+                                       inputmode="decimal"
+                                       placeholder="Mis. 60 atau 55"
+                                       class="m3-input text-sm tabular-nums">
+                            </div>
                             <div>
                                 <label for="calc-rounding" class="block text-xs font-semibold text-on-surface-variant mb-1">Mode Pembulatan</label>
                                 <select id="calc-rounding" class="m3-input text-sm">
-                                    <option value="FLOOR" selected>FLOOR (Bawah)</option>
+                                    <option value="FLOOR" selected>ROUNDDOWN (Bawah)</option>
                                     <option value="ROUND">ROUND (Standar)</option>
-                                    <option value="CEILING">CEILING (Atas)</option>
+                                    <option value="CEILING">ROUNDUP (Atas)</option>
                                     <option value="DECIMAL">Desimal (2 angka)</option>
                                 </select>
                             </div>
@@ -177,7 +180,7 @@
 
                     <div>
                         <label for="calc-raw-score" class="block text-sm font-semibold text-on-surface mb-1.5">
-                            Jumlah Skor (bisa langsung penjumlahan, mis. 10+12+10)
+                            Skor Mentah / Jumlah Skor (bisa penjumlahan, mis. 10+12+10)
                         </label>
                         <input id="calc-raw-score"
                                type="text"
@@ -187,7 +190,7 @@
                                placeholder="Contoh: 32 atau 10+12+10"
                                class="m3-input tabular-nums text-lg font-semibold">
                         <p id="calc-raw-hint" class="text-xs text-on-surface-variant mt-1.5 tabular-nums">
-                            Isi angka langsung atau gunakan tanda + untuk menjumlahkan skor bagian.
+                            Isi skor mentah langsung atau gunakan tanda + untuk menjumlahkan skor bagian.
                         </p>
                     </div>
 
@@ -215,15 +218,16 @@
                         <div>
                             <p class="text-xs text-on-surface-variant">Nilai Akhir (Skala 100)</p>
                             <p id="preview-score" class="font-serif text-5xl sm:text-6xl font-bold tabular-nums text-on-surface mt-1">-</p>
+                            <p id="preview-decimal" class="text-xs font-medium text-on-surface-variant tabular-nums mt-1.5">Desimal asli: -</p>
                         </div>
                         <div class="text-right space-y-1">
-                            <p class="text-xs text-on-surface-variant">Skor / Maksimal</p>
+                            <p class="text-xs text-on-surface-variant">Skor Mentah / Maks</p>
                             <p id="preview-ratio" class="text-xl font-bold tabular-nums text-on-surface">-</p>
                         </div>
                     </div>
 
                     <p id="preview-formula" class="tabular-nums text-xs text-on-surface-variant">
-                        Rumus aktif: FLOOR((Jumlah Skor / Skor Maks) * 100)
+                        Rumus aktif: ROUNDDOWN((Skor Mentah / Skor Maks) * 100, 0)
                     </p>
                 </div>
 
@@ -265,10 +269,46 @@
                     </div>
 
                     <p class="text-xs text-on-surface-variant leading-relaxed">
-                        File .xlsx memuat rumus aktif (<code class="tabular-nums">=ROUNDDOWN((E6/F6)*100,0)</code>) serta ringkasan Rata-rata, Tertinggi, dan Terendah.
+                        File .xlsx memuat 8 kolom termasuk Nilai Akhir (<code class="tabular-nums">=ROUNDDOWN((E6/F6)*100,0)</code>), Nilai Desimal Asli, serta ringkasan Rata-rata, Tertinggi, dan Terendah.
                     </p>
                 </div>
             </aside>
+        </section>
+
+        {{-- Band 1.5: Collapsible Conversion Reference Table (60 & 55) --}}
+        <section aria-label="Tabel acuan konversi nilai">
+            <details id="conversion-table-details" class="rounded-2xl bg-surface-low border border-outline-variant p-4 sm:p-5">
+                <summary class="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-on-surface select-none py-1">
+                    <span>Tabel Acuan Konversi Nilai (Skor Maksimal 60 &amp; 55)</span>
+                    <span class="text-xs font-medium text-primary">Klik baris untuk isi Skor Mentah</span>
+                </summary>
+                <div class="pt-4 space-y-3 border-t border-outline-variant mt-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div role="group" aria-label="Pilih skala tabel konversi" class="m3-segmented w-full sm:w-auto">
+                            <button type="button" id="ref-tab-60" aria-pressed="true" class="m3-segmented-btn min-h-[44px] tabular-nums">Skor Maks 60</button>
+                            <button type="button" id="ref-tab-55" aria-pressed="false" class="m3-segmented-btn min-h-[44px] tabular-nums">Skor Maks 55</button>
+                        </div>
+                        <p id="conversion-ref-formula" class="text-xs text-on-surface-variant tabular-nums">
+                            Skala 60 | Rumus: ROUNDDOWN((Skor Mentah / 60) * 100, 0)
+                        </p>
+                    </div>
+
+                    <div class="max-h-80 overflow-y-auto rounded-xl border border-outline-variant bg-surface-lowest">
+                        <table class="w-full text-left border-collapse text-sm">
+                            <thead class="sticky top-0 bg-surface-container text-xs font-semibold uppercase tracking-wide text-on-surface-variant">
+                                <tr>
+                                    <th class="px-3 py-2.5 border-b border-outline-variant text-right">Skor Mentah</th>
+                                    <th class="px-3 py-2.5 border-b border-outline-variant text-right">Skor Maks</th>
+                                    <th class="px-3 py-2.5 border-b border-outline-variant text-right">Nilai Desimal Asli</th>
+                                    <th class="px-3 py-2.5 border-b border-outline-variant text-right">Nilai Akhir</th>
+                                    <th class="px-3 py-2.5 border-b border-outline-variant text-right">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody id="conversion-ref-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </details>
         </section>
 
         {{-- Band 2: Recapped Table --}}
@@ -321,7 +361,7 @@
             <div id="rekap-empty" class="rounded-2xl bg-surface-low border border-outline-variant p-8 text-center space-y-2">
                 <p class="font-semibold text-base text-on-surface">Belum ada data nilai siswa.</p>
                 <p class="text-sm text-on-surface-variant">
-                    Masukkan nama siswa dan jumlah skor pada formulir kalkulator di atas, atau muat file .xlsx yang sudah ada.
+                    Masukkan nama siswa dan skor mentah pada formulir kalkulator di atas, atau muat file .xlsx yang sudah ada.
                 </p>
             </div>
 
@@ -338,7 +378,7 @@
                             <th class="px-3 py-3 border-b border-outline-variant">Jenis</th>
                             <th class="px-3 py-3 border-b border-outline-variant">Mata Pelajaran</th>
                             <th class="px-3 py-3 border-b border-outline-variant">Nama Siswa</th>
-                            <th class="px-3 py-3 border-b border-outline-variant text-right">Jumlah Skor</th>
+                            <th class="px-3 py-3 border-b border-outline-variant text-right">Skor Mentah</th>
                             <th class="px-3 py-3 border-b border-outline-variant text-right">Skor Maks</th>
                             <th class="px-3 py-3 border-b border-outline-variant text-right">Nilai Akhir</th>
                             <th class="px-3 py-3 border-b border-outline-variant text-right">Aksi</th>
